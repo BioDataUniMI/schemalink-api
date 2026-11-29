@@ -15,6 +15,7 @@ logger.setLevel(logging.INFO)
 
 # Constants
 PAGE_SIZE = 200
+ONTOLOGY_LIST_PAGE_SIZE = 1000  # OLS4 may return fewer per page; we follow its paging
 MAX_RANDOM_PAGES_TERMS = 20
 MAX_RANDOM_PAGES_PROPERTIES = 15
 DEFINING_TERMS_RATIO = 0.9
@@ -22,25 +23,42 @@ DEFINING_TERMS_RATIO = 0.9
 
 async def fetch_ontology_metadata_only() -> List[Dict[str, Any]]:
     """Fetch ontology metadata from OLS4 without terms/properties."""
-    async with httpx.AsyncClient(timeout=30) as client:
-        response = await client.get(f"{OLS4_BASE}?size=1000", headers={"accept": "application/json"})
-    response.raise_for_status()
-    payload = response.json()
-    
-    if "_embedded" not in payload or "ontologies" not in payload["_embedded"]:
-        return []
-
+    # OLS4 caps the page size (currently 50) whatever "size" we ask for, so a
+    # single request silently returns only the first page. Walk every page.
     ontologies: List[Dict[str, Any]] = []
-    for ontology_data in payload["_embedded"]["ontologies"]:
-        config = ontology_data.get("config", {})
-        ontology = {
-            "id": ontology_data["ontologyId"],
-            "name": config.get("title", ontology_data["ontologyId"]),
-            "description": config.get("description", ""),
-            "namespace": config.get("fileLocation", ""),
-            "annotator": f"sqlite:obo:{ontology_data['ontologyId']}",
-        }
-        ontologies.append(ontology)
+    seen_ids: set = set()
+    page = 0
+    total_pages = 1
+    async with httpx.AsyncClient(timeout=30) as client:
+        while page < total_pages:
+            response = await client.get(
+                OLS4_BASE,
+                params={"size": ONTOLOGY_LIST_PAGE_SIZE, "page": page},
+                headers={"accept": "application/json"},
+            )
+            response.raise_for_status()
+            payload = response.json()
+
+            page_items = payload.get("_embedded", {}).get("ontologies", [])
+            if not page_items:
+                break
+
+            for ontology_data in page_items:
+                ontology_id = ontology_data["ontologyId"]
+                if ontology_id in seen_ids:
+                    continue
+                seen_ids.add(ontology_id)
+                config = ontology_data.get("config", {})
+                ontologies.append({
+                    "id": ontology_id,
+                    "name": config.get("title", ontology_id),
+                    "description": config.get("description", ""),
+                    "namespace": config.get("fileLocation", ""),
+                    "annotator": f"sqlite:obo:{ontology_id}",
+                })
+
+            total_pages = int(payload.get("page", {}).get("totalPages", 1) or 1)
+            page += 1
     return ontologies
 
 
