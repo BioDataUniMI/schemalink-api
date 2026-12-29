@@ -59,3 +59,15 @@ def get_current_user(access_token: str = Cookie(None)):
     except InvalidTokenError:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid access token")
     return username
+
+
+def set_session_cookie(response, token: str):
+    """Keep the user signed in for as long as the token is valid."""
+    response.set_cookie(
+        key="access_token",
+        value=token,
+        httponly=True,  # Not accessible by JavaScript (prevents XSS)
+        secure=False,  # ONLY in development, set to True in production
+        samesite="Lax",  # Prevents CSRF, but allows use across subdomains
+        max_age=ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+    )

@@ -3,7 +3,6 @@ import json
 import re
 
 
-
 CORE_CLASSES = {"NamedEntity", "Triple", "RelationshipType", "CompoundExpression",
                 "TextWithEntity", "TextWithTriples", "Edge"}
 
@@ -86,36 +85,38 @@ def add_associations(classes, proposed, *, associated_with=None):
             classes[name].pop("attributes", None)
 
 
+def link_key(triple, definitions):
+    """What a triple states: (subject, object, relation name). None if it is incomplete or has no name."""
+    slots = triple.get("slot_usage") or triple.get("attributes") or {}
+    subject, obj, predicate = [
+        slot.get("range") if isinstance(slot := slots.get(role), dict) else None
+        for role in ("subject", "object", "predicate")
+    ]
+    if not all(isinstance(key, str) for key in (subject, obj, predicate)):
+        return None
+    definition = definitions.get(predicate)
+    attributes = definition.get("attributes") if isinstance(definition, dict) else None
+    identifier = attributes.get("id") if isinstance(attributes, dict) else None
+    name = identifier.get("pattern") if isinstance(identifier, dict) else None
+    if not isinstance(name, str) or not name.strip():
+        return None
+    return subject, obj, re.sub(r"[\W_]+", " ", name).strip().lower()
+
+
 def new_links_between(classes, proposed, selected):
     """Drop suggestions that leave the selection, have no name or repeat a link.
 
     The remaining triples lose their cardinalities."""
-    def link(triple, definitions):
-        slots = triple.get("slot_usage") or triple.get("attributes") or {}
-        subject, obj, predicate = [
-            slot.get("range") if isinstance(slot := slots.get(role), dict) else None
-            for role in ("subject", "object", "predicate")
-        ]
-        if not all(isinstance(key, str) for key in (subject, obj, predicate)):
-            return None
-        definition = definitions.get(predicate)
-        attributes = definition.get("attributes") if isinstance(definition, dict) else None
-        identifier = attributes.get("id") if isinstance(attributes, dict) else None
-        name = identifier.get("pattern") if isinstance(identifier, dict) else None
-        if not isinstance(name, str) or not name.strip():
-            return None
-        return subject, obj, re.sub(r"[\W_]+", " ", name).strip().lower()
-
     # An existing predicate takes precedence over a proposed one with its name.
     definitions = {**proposed, **classes}
-    seen = {link(block, classes) for block in classes.values()
+    seen = {link_key(block, classes) for block in classes.values()
             if isinstance(block, dict) and block.get("is_a") == "Triple"}
     kept = {}
     for name, block in proposed.items():
         if not isinstance(block, dict) or block.get("is_a") != "Triple":
             kept[name] = block
             continue
-        key = link(block, definitions)
+        key = link_key(block, definitions)
         if key is None or key in seen or key[0] == key[1] or not {key[0], key[1]} <= selected:
             continue
         seen.add(key)
@@ -223,6 +224,237 @@ def extract_superclass(classes, proposal, attributes):
             block["mixins"] = [*(mixins if isinstance(mixins, list) else [mixins]), name]
     classes[name] = {"abstract": True, "is_a": common, "description": proposal["description"].strip(),
                      "attributes": moved}
+
+
+def is_entity(block):
+    """Whether a class of the schema is a class for the user too, and not part of a relationship."""
+    return isinstance(block, dict) and block.get("is_a") not in CORE_CLASSES - {"NamedEntity"}
+
+
+def entity_names(classes):
+    return [name for name, block in classes.items() if name not in CORE_CLASSES and is_entity(block)]
+
+
+def redirect_references(classes, names, target):
+    """Make what refers to any of these classes refer to the target instead. None: to nothing."""
+    for name, block in classes.items():
+        if not isinstance(block, dict):
+            continue
+        if block.get("is_a") in names:
+            block["is_a"] = target if target and target != name else "NamedEntity"
+        if isinstance(block.get("mixins"), list):
+            mixins = [target if item in names else item for item in block["mixins"]]
+            block["mixins"] = [item for item in dict.fromkeys(mixins) if item and item not in (name, block.get("is_a"))]
+        for section in ("attributes", "slot_usage"):
+            for field in (block.get(section) or {}).values():
+                if isinstance(field, dict) and field.get("range") in names:
+                    field["range"] = target or "string"
+
+
+def remove_relationship(classes, name):
+    """Remove a triple, and its predicate when no other triple uses it."""
+    def predicate(block):
+        slot = ((block or {}).get("slot_usage") or {}).get("predicate")
+        return slot.get("range") if isinstance(slot, dict) else None
+    used = predicate(classes.pop(name))
+    if used in classes and not any(predicate(block) == used for block in classes.values()):
+        del classes[used]
+
+
+def remove_class(classes, name):
+    """Remove a class with its relationships. Its children move to its parent."""
+    for other, block in list(classes.items()):
+        if isinstance(block, dict) and block.get("is_a") == "Triple":
+            slots = block.get("slot_usage") or {}
+            if name in [(slots.get(role) or {}).get("range") for role in ("subject", "object")]:
+                remove_relationship(classes, other)
+    parent = (classes.pop(name) or {}).get("is_a")
+    for block in classes.values():
+        if isinstance(block, dict) and block.get("is_a") == name:
+            block["is_a"] = parent if parent in classes else "NamedEntity"
+    redirect_references(classes, {name}, None)
+
+
+def merge_deep(old, new):
+    """The new values over the old ones, at any depth."""
+    if not isinstance(old, dict) or not isinstance(new, dict):
+        return new
+    return {**old, **{key: merge_deep(old.get(key), value) for key, value in new.items()}}
+
+
+def apply_changes(classes, proposal, partial=frozenset()):
+    """Apply the changes that a model lists instead of rewriting the whole schema.
+
+    The proposal has the new and changed classes, and the names to rename and remove. Of the classes in `partial`
+    the model has not seen everything, so what it leaves out stays."""
+    if not isinstance(proposal, dict):
+        raise ValueError("Not a list of changes")
+    known = ("classes", "rename", "remove")
+    blocks = proposal.get("classes") or ({} if any(key in proposal for key in known) else proposal)
+    for old, new in (proposal.get("rename") or {}).items():
+        if old not in CORE_CLASSES and isinstance(new, str):
+            rename_schema_class(classes, old, new)
+    for name in proposal.get("remove") or []:
+        if name in classes and name not in CORE_CLASSES:
+            is_triple = (classes[name] or {}).get("is_a") == "Triple"
+            (remove_relationship if is_triple else remove_class)(classes, name)
+
+    # A triple needs its predicate and both its classes.
+    defined = set(classes) | {name for name, block in blocks.items() if isinstance(block, dict)}
+    stated = {link_key(block, classes) for block in classes.values()
+              if isinstance(block, dict) and block.get("is_a") == "Triple"}
+    for name, block in blocks.items():
+        if name in CORE_CLASSES or not isinstance(block, dict):
+            continue
+        current = classes.get(name)
+        if current and name in partial:
+            block = merge_deep(current, block)
+        if block.get("is_a") == "Triple":
+            slots = {**((current or {}).get("slot_usage") or {}), **(block.get("slot_usage") or block.get("attributes") or {})}
+            ranges = [(slots.get(role) or {}).get("range") for role in ("subject", "object", "predicate")]
+            if any(item not in defined for item in ranges):
+                continue
+            if current is None and link_key({"slot_usage": slots}, {**blocks, **classes}) in stated - {None}:
+                continue
+            block = {**{key: value for key, value in block.items() if key != "attributes"}, "slot_usage": slots}
+        if current is not None:
+            # Models leave out what they do not change.
+            merged = {**current, **block}
+            if isinstance(current.get("annotations"), dict):
+                merged["annotations"] = {**current["annotations"], **(block.get("annotations") or {})}
+            block = merged
+        if block.get("is_a") is not None and block["is_a"] not in defined | CORE_CLASSES:
+            block = {**block, "is_a": "NamedEntity"}
+        classes[name] = block
+
+
+def same_names(names):
+    """Pairs of names that differ only by case, separators or a word that adds no meaning."""
+    first = {}
+    for name in names:
+        key = re.sub(r"[\W_]+", "", re.sub(r"(?<=.)(?:Entity|Class|Concept|Object)$", "", name)).lower()
+        if key in first:
+            yield name, first[key]
+        else:
+            first[key] = name
+
+
+def pascal_case(text):
+    return "".join(word[0].upper() + word[1:] for word in re.findall(r"[^\W_]+", text))
+
+
+def new_attributes(items, existing):
+    """LinkML attributes from plain descriptions, without the ones that exist."""
+    result = {}
+    for item in items:
+        words = re.findall(r"[^\W_]+", re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", item["name"]))
+        key = "_".join(words).lower()
+        if key and key not in existing:
+            result[key] = {"range": item["range"], "description": item["description"].strip()}
+    return result
+
+
+def add_entries(classes, proposal):
+    """Add plain descriptions of classes and relationships. Nothing that exists is changed or removed."""
+    known = {name.lower(): name for name in entity_names(classes)}
+    added = []
+    for item in proposal["classes"]:
+        name = pascal_case(item["name"])
+        if not name or name in CORE_CLASSES:
+            continue
+        if name.lower() not in known:
+            if name in classes:
+                continue  # It belongs to a relationship
+            known[name.lower()] = name
+            classes[name] = {"is_a": "NamedEntity", "description": item["description"].strip(), "attributes": {}}
+            added.append((name, item["parent"]))
+        block = classes[known[name.lower()]]
+        own = block.get("attributes") or {}
+        classes[known[name.lower()]] = {**block, "attributes": {**own, **new_attributes(item["attributes"], own)}}
+    for name, parent in added:
+        parent = known.get(pascal_case(parent).lower())
+        if parent and parent != name and name not in class_ancestors(classes, parent):
+            classes[name]["is_a"] = parent
+
+    stated = {link_key(block, classes) for block in classes.values()
+              if isinstance(block, dict) and block.get("is_a") == "Triple"}
+    for item in proposal["relationships"]:
+        subject, obj = [known.get(pascal_case(item[role]).lower()) for role in ("subject", "object")]
+        predicate = " ".join(re.findall(r"[^\W_]+(?:[-'][^\W_]+)*", item["predicate"]))
+        if not (subject and obj and predicate) or (subject, obj, re.sub(r"[\W_]+", " ", predicate).lower()) in stated:
+            continue
+        name = subject + pascal_case(predicate) + obj
+        if name + "Relationship" in classes or name + "Predicate" in classes:
+            continue
+        classes[name + "Predicate"] = {"is_a": "RelationshipType", "attributes": {"id": {"pattern": predicate}}}
+        slots = {"subject": {"range": subject}, "object": {"range": obj}, "predicate": {"range": name + "Predicate"}}
+        classes[name + "Relationship"] = {
+            "is_a": "Triple", "description": item["description"].strip(),
+            "slot_usage": {**slots, **new_attributes(item["attributes"], slots)}}
+
+
+def merge_classes(classes, members, target):
+    """Merge classes with the same meaning into one of them, with their attributes and relationships."""
+    members = [target, *(name for name in dict.fromkeys(members) if name != target)]
+    if len(members) < 2 or any(class_ancestors(classes, name) & set(members) for name in members):
+        return  # A class and its superclass are not equivalent
+    blocks = [classes[name] or {} for name in members]
+    merged = dict(blocks[0])
+    merged["attributes"] = {key: value for block in reversed(blocks) for key, value in (block.get("attributes") or {}).items()}
+    if sum(bool(definition.get("identifier")) for definition in merged["attributes"].values()) > 1:
+        # Keep the identifier of the target, or of the first class that has one.
+        keep = next(key for block in blocks for key, value in (block.get("attributes") or {}).items() if value.get("identifier"))
+        merged["attributes"] = {key: value if key == keep else {**value, "identifier": False}
+                                for key, value in merged["attributes"].items()}
+    description = next((block["description"] for block in blocks if block.get("description")), None)
+    if description:
+        merged["description"] = description
+    annotations = {key: value for block in reversed(blocks) for key, value in (block.get("annotations") or {}).items()}
+    for key in ("annotators", "prompt.examples"):
+        values = [item.strip() for block in blocks for item in str((block.get("annotations") or {}).get(key) or "").split(",")]
+        if any(values):
+            annotations[key] = ", ".join(dict.fromkeys(filter(None, values)))
+    if annotations:
+        merged["annotations"] = annotations
+    prefixes = list(dict.fromkeys(item for block in blocks for item in block.get("id_prefixes") or []))
+    if prefixes:
+        merged["id_prefixes"] = prefixes
+    if merged.get("abstract"):
+        merged["abstract"] = all(block.get("abstract") for block in blocks)
+    parents = list(dict.fromkeys(parent for name in members for parent in class_parents(classes, name) if parent != "NamedEntity"))
+    if parents:
+        merged["is_a"] = parents[0]
+        merged["mixins"] = parents[1:]
+    classes[target] = merged
+    for name in members[1:]:
+        del classes[name]
+    redirect_references(classes, set(members), target)
+
+    # Both classes may have had the same relationship with a third one.
+    stated = set()
+    for name, block in list(classes.items()):
+        if isinstance(block, dict) and block.get("is_a") == "Triple":
+            key = link_key(block, classes)
+            if key in stated:
+                remove_relationship(classes, name)
+            elif key:
+                stated.add(key)
+
+
+def block_ontologies(block):
+    """Identifiers of the ontologies that annotate a class. The export writes them in two places."""
+    block = block or {}
+    annotators = str((block.get("annotations") or {}).get("annotators") or "").split(",")
+    ids = [item.strip().split(":")[-1].lower() for item in annotators]
+    ids += [str(item).lower() for item in block.get("id_prefixes") or []]
+    return [item for item in dict.fromkeys(ids) if item]
+
+
+def set_block_ontologies(block, ids):
+    annotations = {key: value for key, value in (block.get("annotations") or {}).items() if key != "annotators"}
+    if ids:
+        annotations["annotators"] = ", ".join(f"sqlite:obo:{item}" for item in ids)
+    return {**block, "id_prefixes": [item.upper() for item in ids], "annotations": annotations}
 
 
 GUIDELINE_OPERATIONS = ("GenerateClassGuidelines", "GenerateRelationshipGuidelines",

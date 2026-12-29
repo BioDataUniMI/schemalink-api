@@ -11,6 +11,9 @@ from openai import AsyncOpenAI
 
 OPENAI_EMBEDDING_MODEL = "text-embedding-3-small"
 OLLAMA_EMBEDDING_MODEL = "qwen3-embedding:0.6b"
+OLLAMA_MODEL = "qwen3.5:35b"
+# For requests that run by themselves while the user works
+OLLAMA_FAST_MODEL = "qwen3.5:9b"
 # Qwen3 embeddings expect an instruction on queries, and none on documents.
 QUERY_INSTRUCTION = (
     "Instruct: Given a request about a LinkML schema, retrieve relevant schema examples\nQuery: ")
@@ -56,7 +59,7 @@ async def embed(texts, *, provider, query=False):
         raise OpenModelError("The embedding model returned an invalid response.") from exc
 
 
-async def complete(params, *, provider):
+async def complete(params, *, provider, fast=False):
     if provider == "openai":
         async with AsyncOpenAI(api_key=os.environ.get("OPENAI_API_KEY")) as client:
             response = await client.chat.completions.create(**params)
@@ -64,7 +67,7 @@ async def complete(params, *, provider):
 
     schema = params.get("response_format", {}).get("json_schema", {}).get("schema")
     payload = {
-        "model": "qwen3.5:35b",
+        "model": OLLAMA_FAST_MODEL if fast else OLLAMA_MODEL,
         "messages": params["messages"],
         "stream": False,
         "think": False,

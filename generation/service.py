@@ -1,4 +1,5 @@
 """Steps of /generate/: read the request, retrieve examples, ask the model, apply its reply."""
+import inspect
 import json
 import logging
 import re
@@ -9,9 +10,13 @@ import yaml
 
 from llm_provider import collection_for, complete, embed
 
+from .context import selection_context
 from .descriptions import describe_from_ontologies
 from .edit import Edit, GenerationError
 from .operations import OPERATIONS
+
+MAX_EXAMPLES = 3
+MAX_EXAMPLE = 6000  # characters
 
 
 async def generate(body, provider):
@@ -21,8 +26,11 @@ async def generate(body, provider):
     if edit.operation != "Generate":
         read_schema(edit)
         check_selection(edit, operation)
+    edit.prompt = f"Request: {edit.request}\n\n{operation.context(edit)}" if operation.context else edit.request
     if operation.prepare:
-        operation.prepare(edit)
+        pending = operation.prepare(edit)
+        if inspect.isawaitable(pending):
+            await pending
     if operation.ontologies_first and await fill_from_ontologies(edit, provider):
         return dump(edit.schema)
     if operation.collection:
@@ -69,7 +77,11 @@ def read_request(body):
         operation = "Generate"
     if not isinstance(operation, str) or operation not in OPERATIONS:
         raise GenerationError(422, "Unknown schema operation.")
-    return Edit(operation, prompt, body.get("full_schema"), [item["caption"] for item in classes], associations)
+    schema = body.get("full_schema")
+    if isinstance(schema, str) and schema.strip():
+        # Pages opened before this change still write the whole schema in the prompt.
+        prompt = prompt.replace(schema, "").strip() or prompt
+    return Edit(operation, prompt, schema, [item["caption"] for item in classes], associations)
 
 
 def read_schema(edit):
@@ -88,6 +100,15 @@ def check_selection(edit, operation):
         raise GenerationError(422, "Select a relationship.")
     if operation.selection == "class" and (not edit.classes or edit.classes[0] not in edit.blocks):
         raise GenerationError(422, "Select a class.")
+
+
+def explanation_prompt(body):
+    """A question about the selection, with what it involves. Without a schema, the prompt stays as it is."""
+    if not body.get("full_schema"):
+        return body["prompt"]
+    edit = read_request({**body, "operation": "OpenGPTDialog"})
+    read_schema(edit)
+    return f"{edit.request}\n\n{selection_context(edit)}"
 
 
 async def fill_from_ontologies(edit, provider):
@@ -110,9 +131,18 @@ async def fill_from_ontologies(edit, provider):
     return not remaining
 
 
+def example_query(edit):
+    """What examples to look for. The first line of a request says what to do, and the others are details of the reply."""
+    if edit.operation in ("Generate", "OpenGPTDialog"):
+        return edit.request
+    names = [name for name in edit.classes + edit.relationships if name in edit.blocks][:10]
+    return "\n".join([edit.request.strip().split("\n")[0],
+                      *(f"{name}: {(edit.blocks[name] or {}).get('description') or ''}" for name in names)])
+
+
 async def add_examples(edit, collection_name, provider):
     # The question is embedded by the same provider that answers it.
-    [query_embedding] = await embed([edit.prompt], provider=provider, query=True)
+    [query_embedding] = await embed([example_query(edit)], provider=provider, query=True)
     name = collection_for(collection_name, provider=provider)
     try:
         client = await chromadb.AsyncHttpClient(host="localhost", port=8001)
@@ -122,7 +152,11 @@ async def add_examples(edit, collection_name, provider):
         logging.error("Collection %s not available, run build_embeddings.py: %r", name, error)
         raise GenerationError(500, "Error retrieving the example schemas.") from error
     if results["ids"][0]:
-        edit.prompt += "\nCONTEXT:\n" + "".join(f"\n{meta['content']}\n\n" for meta in results["metadatas"][0])
+        examples = [meta["content"] for meta in results["metadatas"][0]]
+        if edit.operation != "Generate":
+            # They show how such entries are written: a few are enough, preferably short.
+            examples = sorted(examples, key=lambda text: len(text) > MAX_EXAMPLE)[:MAX_EXAMPLES]
+        edit.prompt += "\nCONTEXT:\n" + "".join(f"\n{text}\n\n" for text in examples)
 
 
 def clean_reply(reply):

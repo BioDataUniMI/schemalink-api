@@ -150,21 +150,29 @@ async def update_subscription_status( status_subscription_update: UpdateUserStat
 
 
 # User is authorized to perform operation
+# The monitor runs by itself: it needs one of these policies, and does not count as a request.
+MONITOR_OPERATION = "MonitorSchema"
+MONITOR_POLICIES = ("gold", "platinum", "admin")
+
+
 @router.post("/api/canPerformOperation/")
 async def check_user_operation(request_data: OperationRequest, db: db_dependency):
-    username = request_data.username
-    operation = request_data.operation
+    return JSONResponse(content=operation_permission(db, request_data.username, request_data.operation))
+
+
+def operation_permission(db, username, operation):
+    """{allowed, reason, policy} for an operation of this user."""
 
     #print("Username received:", username)
     #print("Operation received:", operation)
 
     # Username null
     if not username:
-        return JSONResponse(content={"allowed": False, "reason": "You must register to request intelligent operations."})
+        return {"allowed": False, "reason": "You must register to request intelligent operations."}
 
     # Admin user
     if username == "schemalink":
-        return JSONResponse(content={"allowed": True})
+        return {"allowed": True}
 
     now = datetime.now(local_tz)
 
@@ -184,13 +192,18 @@ async def check_user_operation(request_data: OperationRequest, db: db_dependency
     ).fetchone()
 
     if not policy_subscription:
-        return JSONResponse(content={"allowed": False, "reason": "No active subscription policy."})
+        return {"allowed": False, "reason": "No active subscription policy."}
 
     start_date = policy_subscription[0]
     policy_name = policy_subscription[1]
 
+    if operation == MONITOR_OPERATION:
+        if policy_name not in MONITOR_POLICIES:
+            return {"allowed": False, "reason": "The schema monitor is available from the Gold plan."}
+        return {"allowed": True, "policy": policy_name}
+
     if policy_name == "platinum":
-        return JSONResponse(content={"allowed": True, "policy": policy_name})
+        return {"allowed": True, "policy": policy_name}
 
     max_access = db.execute(
         text("""
@@ -215,9 +228,9 @@ async def check_user_operation(request_data: OperationRequest, db: db_dependency
     ).scalar()
 
     if user_ops_count >= max_access:
-        return JSONResponse(content={"allowed": False, "reason": "You reached the maximum number of intelligent requests for your policy."})
+        return {"allowed": False, "reason": "You reached the maximum number of intelligent requests for your policy."}
 
-    return JSONResponse(content={"allowed": True, "policy": policy_name})
+    return {"allowed": True, "policy": policy_name}
 
 
 # User made operation

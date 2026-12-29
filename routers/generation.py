@@ -2,18 +2,27 @@
 import json
 import logging
 import os
-from typing import List, Literal
+from typing import Annotated, List, Literal
 
+import yaml
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 from openai import APIError, OpenAIError, RateLimitError
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
-from dependencies import admin_email
+import models
+from dependencies import admin_email, db_dependency
 from generation import service
 from generation.edit import GenerationError
+from generation.meaning import check_meaning
+from generation.monitor import MonitorRequest, check_schema
+from generation.questions import check_questions
+from generation.review import review_schema
 from gmail_service import send_email
 from llm_provider import OpenModelError, complete
+from server_load import current_load
+
+from .subscriptions import MONITOR_OPERATION, operation_permission
 
 router = APIRouter()
 
@@ -53,10 +62,18 @@ async def ask(provider: Provider, request: Request):
         return Response(status_code=500, content="OpenAI API key not set")
     prompt = (await request.body()).decode("utf-8")
     try:
+        body = json.loads(prompt)
+    except ValueError:
+        body = None
+    try:
+        if isinstance(body, dict) and isinstance(body.get("prompt"), str):
+            prompt = service.explanation_prompt(body)
         reply = await complete({
             "model": "gpt-4o-mini",
             "messages": [{"role": "user", "content": prompt}],
         }, provider=provider)
+    except GenerationError as error:
+        return JSONResponse(status_code=error.status, content={"error": error.message})
     except (OpenModelError, OpenAIError) as error:
         return provider_error(error)
     return Response(content=reply.replace("```yaml\n", "").replace("```", ""))
@@ -126,3 +143,74 @@ async def suggest_pubmed_keywords(provider: Provider, summary: PubmedKeywordsReq
     except (OpenAIError, ValueError, KeyError, TypeError, AttributeError) as e:
         logging.warning("PubMed keywords not suggested: %r", e)
         return JSONResponse(status_code=502, content={"error": "The model did not return usable keywords."})
+
+
+class CheckQuestionsRequest(BaseModel):
+    questions: List[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]] = Field(
+        min_length=1, max_length=20)
+    full_schema: str
+
+
+@router.post("/api/{provider}/check-questions/")
+async def check_schema_questions(provider: Provider, body: CheckQuestionsRequest):
+    """Which of the questions the schema can answer, and what the others need."""
+    try:
+        classes = yaml.safe_load(body.full_schema)["classes"]
+        if not isinstance(classes, dict):
+            raise TypeError
+    except (yaml.YAMLError, KeyError, TypeError):
+        return JSONResponse(status_code=422, content={"error": "Select a valid LinkML schema."})
+    try:
+        return {"answers": await check_questions(classes, body.questions, provider)}
+    except (OpenModelError, OpenAIError) as error:
+        return provider_error(error)
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        logging.warning("Questions not checked: %r", error)
+        return JSONResponse(status_code=502, content={"error": "The model did not return usable answers."})
+
+
+@router.post("/api/{provider}/monitor/")
+async def monitor_schema(provider: Provider, body: MonitorRequest, db: db_dependency):
+    """Problems of some classes and relationships, found by a small model while the user works."""
+    permission = operation_permission(db, body.username, MONITOR_OPERATION)
+    if not permission["allowed"]:
+        return JSONResponse(status_code=403, content={"error": permission["reason"]})
+    try:
+        return {"problems": await (check_meaning if body.meaning else check_schema)(body, provider)}
+    except (OpenModelError, OpenAIError) as error:
+        return provider_error(error)
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        logging.warning("Schema not monitored: %r", error)
+        return JSONResponse(status_code=502, content={"error": "The model did not return usable checks."})
+
+
+# The review counts as this operation, which every policy allows
+REVIEW_OPERATION = "ExplainEntities"
+
+
+@router.post("/api/{provider}/review/")
+async def review(provider: Provider, body: MonitorRequest, db: db_dependency):
+    """Concerns about what some classes and relationships mean, each one with the operations that solve it."""
+    permission = operation_permission(db, body.username, REVIEW_OPERATION)
+    if not permission["allowed"]:
+        return JSONResponse(status_code=403, content={"error": permission["reason"]})
+    try:
+        return {"problems": await review_schema(body, provider)}
+    except (OpenModelError, OpenAIError) as error:
+        return provider_error(error)
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        logging.warning("Schema not reviewed: %r", error)
+        return JSONResponse(status_code=502, content={"error": "The model did not return a usable review."})
+
+
+class LoadRequest(BaseModel):
+    username: str = Field(max_length=50)
+
+
+@router.post("/api/open/load/")
+async def server_load(body: LoadRequest, db: db_dependency):
+    """How much the server of the open models is slowed down, for signed-in users."""
+    user = db.get(models.User, body.username)
+    if not user or user.status != "active":
+        return JSONResponse(status_code=403, content={"error": "Sign in to see the load of the server."})
+    return await current_load()

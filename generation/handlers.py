@@ -9,8 +9,9 @@ import json
 import Levenshtein
 import yaml
 
-from .schema_edits import (add_associations, apply_guidelines, extract_superclass, new_links_between,
-                           rename_schema_class, update_cardinalities)
+from .schema_edits import (CORE_CLASSES, SCHEMA_GUIDELINES, add_associations, add_entries, apply_changes, apply_guidelines,
+                           block_ontologies, class_ancestors, extract_superclass, is_entity, merge_classes,
+                           new_links_between, rename_schema_class, same_names, set_block_ontologies, update_cardinalities)
 
 ROLES = ("subject", "object", "predicate")
 MAX_NAME_LENGTH = 50
@@ -66,9 +67,17 @@ def suggest_relationships(edit, reply):
 def add_parent(edit, reply):
     child, proposed = edit.classes[0], proposed_blocks(reply)
     parent = proposed.get(child, {}).get("is_a")
-    if parent != "NamedEntity" and parent in proposed and parent not in edit.blocks:
-        edit.blocks[child]["is_a"] = parent
+    if not parent or parent in CORE_CLASSES or parent == child:
+        return
+    if parent in edit.blocks:
+        # The model can choose a class that is already there.
+        if not is_entity(edit.blocks[parent]) or child in class_ancestors(edit.blocks, parent):
+            return
+    elif isinstance(proposed.get(parent), dict):
         edit.blocks[parent] = proposed[parent]
+    else:
+        return
+    edit.blocks[child]["is_a"] = parent
 
 
 def add_child(edit, reply):
@@ -88,6 +97,45 @@ def reify(edit, reply):
 
 def apply_superclass(edit, reply):
     extract_superclass(edit.blocks, json.loads(reply), edit.shareable)
+
+
+def merge_equivalent(edit, reply):
+    same_as = {name: answer["same_as"] for name, answer in json.loads(reply).items()}
+    # Two classes mean the same only if the model says so for both.
+    mutual = [(name, other) for name, other in same_as.items() if same_as.get(other) == name]
+    groups = {name: [name] for name in edit.targets}
+    for first, second in [*mutual, *same_names(edit.targets)]:
+        if first not in groups or second not in groups or groups[first] is groups[second]:
+            continue
+        joined = groups[first] + groups[second]
+        # A class and its ancestor are not equivalent, whatever the model says.
+        if not any(class_ancestors(edit.blocks, name) & set(joined) for name in joined):
+            groups.update(dict.fromkeys(joined, joined))
+    for members in list({id(group): group for group in groups.values()}.values()):
+        # Prefer the shortest name: Gene rather than GeneEntity.
+        merge_classes(edit.blocks, members, min(members, key=lambda name: (len(name), edit.targets.index(name))))
+
+
+# Lists of changes
+
+def fix_problems(edit, reply):
+    apply_changes(edit.blocks, yaml.safe_load(reply), edit.partial)
+
+
+def apply_request(edit, reply):
+    """The changes of a free request, which can also be about the texts of the schema."""
+    proposal = yaml.safe_load(reply)
+    if not isinstance(proposal, dict):
+        raise ValueError("Not a list of changes")
+    texts = proposal.pop("schema", None) or {}
+    apply_changes(edit.blocks, proposal, edit.partial)
+    for key in ("title", "description", *SCHEMA_GUIDELINES.values()):
+        if isinstance(texts.get(key), str) and texts[key].strip():
+            edit.schema[key] = " ".join(texts[key].split())
+
+
+def add_missing(edit, reply):
+    add_entries(edit.blocks, json.loads(reply))
 
 
 # Attributes
@@ -193,6 +241,10 @@ def retype_attributes(kind):
 
 # Names, descriptions and cardinalities of the selected entry
 
+def set_schema_description(edit, reply):
+    edit.schema["description"] = " ".join(reply.split())
+
+
 def rename_class(edit, reply):
     if len(reply) < MAX_NAME_LENGTH:
         rename_schema_class(edit.blocks, edit.classes[0], "".join(reply.split()))
@@ -261,6 +313,15 @@ def replace_annotation(kind, key):
     def handler(edit, reply):
         set_annotation(edit.blocks.setdefault(select(edit), {}), key, split_list(reply))
     return handler
+
+
+def specialize_ontology(edit, reply):
+    """Replace the ontologies shared with an ancestor, only if the model found better ones."""
+    chosen = [item for item in dict.fromkeys(json.loads(reply)["ontologies"]) if item in edit.candidates]
+    if chosen:
+        name = edit.classes[0]
+        own = [item for item in block_ontologies(edit.blocks[name]) if item not in edit.inherited]
+        edit.blocks[name] = set_block_ontologies(edit.blocks[name], list(dict.fromkeys(own + chosen)))
 
 
 # Several entries at once: the reply is a list of pairs (entry, value)

@@ -528,7 +528,13 @@ VALUES
     ('GenerateClassGuidelines', 'class', 'generate extraction guidelines for the class'),
     ('GenerateRelationshipGuidelines', 'relation', 'generate extraction guidelines for the association'),
     ('GenerateSubschemaGuidelines', 'subgraph', 'generate extraction guidelines for the associations and classes belonging to the subgraph'),
-    ('GenerateSchemaGuidelines', NULL, 'generate the general entity and relation extraction guidelines of the schema')
+    ('GenerateSchemaGuidelines', NULL, 'generate the general entity and relation extraction guidelines of the schema'),
+    ('AnnotateSchemaDescription', NULL, 'write the description of the whole schema'),
+    ('FixInconsistencies', NULL, 'correct the problems listed by Detect inconsistencies'),
+    ('CheckQuestions', NULL, 'tell which questions the schema can answer'),
+    ('CoverQuestions', NULL, 'extend the schema to answer the questions that it does not cover'),
+    ('MergeEquivalentClasses', 'subgraph', 'merge classes that are different names for the same concept'),
+    ('SpecializeClassOntology', 'class', 'replace the ontologies that a class shares with its ancestors')
 ON CONFLICT DO NOTHING;
 INSERT INTO public.operationiscategory (operationname, categoryname)
 VALUES
@@ -537,7 +543,13 @@ VALUES
     ('GenerateClassGuidelines', 'add'),
     ('GenerateRelationshipGuidelines', 'add'),
     ('GenerateSubschemaGuidelines', 'add'),
-    ('GenerateSchemaGuidelines', 'add')
+    ('GenerateSchemaGuidelines', 'add'),
+    ('AnnotateSchemaDescription', 'add'),
+    ('FixInconsistencies', 'fix'),
+    ('CheckQuestions', 'explain'),
+    ('CoverQuestions', 'add'),
+    ('MergeEquivalentClasses', 'fix'),
+    ('SpecializeClassOntology', 'fix')
 ON CONFLICT DO NOTHING;
 -- Categories of all the other operations.
 INSERT INTO public.operationiscategory (operationname, categoryname)
@@ -548,4 +560,29 @@ ON CONFLICT DO NOTHING;
 INSERT INTO public.operationiscategory (operationname, categoryname)
 VALUES ('ExplainRelationship', 'explain')
 ON CONFLICT DO NOTHING;
+-- Memory of the schemas: the last results of the monitor, and what the user decided.
+CREATE TABLE IF NOT EXISTS public.schemamemory (
+    username character varying(50) NOT NULL REFERENCES public.users(username) ON DELETE CASCADE,
+    schema_id character varying(100) NOT NULL,
+    name character varying(300),
+    results text,
+    updated timestamp with time zone NOT NULL,
+    CONSTRAINT schemamemory_pkey PRIMARY KEY (username, schema_id)
+);
+CREATE TABLE IF NOT EXISTS public.schemadecision (
+    username character varying(50) NOT NULL,
+    schema_id character varying(100) NOT NULL,
+    problem character varying(64) NOT NULL,
+    issue character varying(50) NOT NULL,
+    subject character varying(500) NOT NULL,
+    message character varying(1000) NOT NULL,
+    operation character varying(50),
+    outcome character varying(8) NOT NULL,
+    reason character varying(500),
+    date timestamp with time zone NOT NULL,
+    CONSTRAINT schemadecision_pkey PRIMARY KEY (username, schema_id, problem),
+    CONSTRAINT schemadecision_schema_fkey FOREIGN KEY (username, schema_id)
+        REFERENCES public.schemamemory(username, schema_id) ON DELETE CASCADE,
+    CONSTRAINT schemadecision_outcome_check CHECK (outcome IN ('accepted', 'rejected', 'ignored'))
+);
 COMMIT;

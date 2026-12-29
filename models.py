@@ -1,4 +1,4 @@
-from sqlalchemy import Column, ForeignKey, Integer, String, Boolean, Date, DateTime, CheckConstraint
+from sqlalchemy import Column, ForeignKey, ForeignKeyConstraint, Integer, String, Boolean, Date, DateTime, CheckConstraint
 from sqlalchemy.orm import relationship
 from database import Base
 
@@ -106,6 +106,39 @@ class UserMadeExtraction(Base):
     extraction_status = Column(String(16), nullable=True, default="success")
 
     user = relationship("User", backref="extractions")
+
+
+class SchemaMemory(Base):
+    """What the monitor last found in a schema. The schema itself stays in the browser."""
+    __tablename__ = "schemamemory"
+
+    username = Column(String(50), ForeignKey("users.username", ondelete="CASCADE"), primary_key=True)
+    schema_id = Column(String(100), primary_key=True)  # the file in the browser
+    name = Column(String(300), nullable=True)
+    results = Column(String, nullable=True)  # JSON object
+    updated = Column(DateTime(timezone=True), nullable=False)
+
+
+class SchemaDecision(Base):
+    """What the user decided about a problem or a proposal."""
+    __tablename__ = "schemadecision"
+
+    username = Column(String(50), primary_key=True)
+    schema_id = Column(String(100), primary_key=True)
+    problem = Column(String(64), primary_key=True)  # fingerprint of the content
+    issue = Column(String(50), nullable=False)
+    subject = Column(String(500), nullable=False)
+    message = Column(String(1000), nullable=False)
+    operation = Column(String(50), nullable=True)
+    outcome = Column(String(8), nullable=False)
+    reason = Column(String(500), nullable=True)
+    date = Column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        ForeignKeyConstraint(["username", "schema_id"], ["schemamemory.username", "schemamemory.schema_id"],
+                             ondelete="CASCADE"),
+        CheckConstraint("outcome IN ('accepted', 'rejected', 'ignored')", name="schemadecision_outcome_check"),
+    )
 
 
 class OperationIsCategory(Base):

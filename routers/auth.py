@@ -7,9 +7,10 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 import models
-from dependencies import admin_email, db_dependency, local_tz
+from dependencies import active_user, admin_email, db_dependency, local_tz
 from gmail_service import send_email
-from security import create_access_token, get_current_user, hash_password, verify_password
+from security import (ACCESS_TOKEN_EXPIRE_MINUTES, create_access_token, get_current_user, hash_password,
+                      set_session_cookie, verify_password)
 
 router = APIRouter()
 
@@ -125,7 +126,7 @@ async def login_user(user: UserLogin, db: db_dependency):
             status_code=status.HTTP_403_FORBIDDEN,
             detail="user account is disabled."
         )
-    access_token_expires = timedelta(minutes=30)
+    access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     access_token = create_access_token(data={"sub": db_user.username}, expires_delta=access_token_expires)
 
     response_data = {
@@ -142,15 +143,17 @@ async def login_user(user: UserLogin, db: db_dependency):
     }
 
     response = JSONResponse(content=response_data)
-    response.set_cookie(
-        key="access_token",
-        value=access_token,
-        httponly=True,  # Not accessible by JavaScript (prevents XSS)
-        secure=False,  # ONLY in development, set to True in production
-        samesite="Lax",  # Prevents CSRF, but allows use across subdomains
-        max_age=1800,  # Expiration time (30 min)
-    )
+    set_session_cookie(response, access_token)
 
+    return response
+
+
+# Extend the session of a user who is still working
+@router.post("/api/auth/renew/")
+def renew_session(username: active_user):
+    token = create_access_token({"sub": username}, timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES))
+    response = JSONResponse(content={"username": username})
+    set_session_cookie(response, token)
     return response
 
 
@@ -182,6 +185,9 @@ async def delete_account(db: db_dependency, current_user: str = Depends(get_curr
             sub.endDate = datetime.now(local_tz)
         elif sub.status == "pending":
             sub.status = "expired"
+
+    # The account stays, disabled, so the memory of its schemas must be deleted here
+    db.query(models.SchemaMemory).filter(models.SchemaMemory.username == db_user.username).delete()
 
     db.commit()
 
