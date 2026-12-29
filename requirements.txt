@@ -17,3 +17,4 @@ numpy
 pyyaml
 httpx
 antlr4-python3-runtime
+jsonschema>=4,<5

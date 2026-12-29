@@ -6,3 +6,4 @@ chroma_data/
 .env.*
 !.env.template
 !.env.example
+chroma_data.bak*/

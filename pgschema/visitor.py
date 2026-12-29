@@ -1,405 +1,7 @@
-"""
-Traduzione PG-Schema (testo) -> rappresentazione JSON interna di SchemaLink.
-
-Punto di ingresso: translate_pgschema(pgschema_content: str) -> Dict[str, Any]
-Analogo a translate_linkml_oo() in linkml_translator.py.
-"""
-
-import re
+"""Build the internal JSON representation from the ANTLR parse tree."""
 import random
-from typing import Dict, Any
 
-from antlr4 import InputStream, CommonTokenStream
-
-from pgsLexer import pgsLexer
-from pgsParser import pgsParser
-from pgsVisitor import pgsVisitor
-
-
-def translate_pgschema(pgschema_content: str) -> Dict[str, Any]:
-    """
-    Traduce uno schema PG-Schema in rappresentazione JSON interna (nodi + relazioni),
-    nello stesso formato prodotto da translate_linkml_oo per LinkML.
-
-    Solleva ValueError se il contenuto e' vuoto o contiene errori di sintassi.
-    """
-    if not pgschema_content or not pgschema_content.strip():
-        raise ValueError("PG-Schema content cannot be empty")
-
-    raw_text = pgschema_content
-
-    def auto_fix_graph_name(match):
-        safe_name = match.group(1).strip().replace(" ", "_")
-        return f"CREATE GRAPH TYPE {safe_name} {match.group(2)}"
-
-    # Cerca "CREATE GRAPH TYPE <qualsiasi_cosa> STRICT/LOOSE" e applica la funzione
-    raw_text = re.sub(r'(?i)CREATE\s+GRAPH\s+TYPE\s+(.*?)\s+(STRICT|LOOSE)', auto_fix_graph_name, raw_text)
-
-    pattern = r'([a-zA-Z0-9_]+)\s*\\\/\s*([a-zA-Z0-9_]+)'
-    replacement = r'\1 | \2 | (\1 & \2)'
-    processed_text = re.sub(pattern, replacement, raw_text)
-
-    # taglio dei vincoli
-    clean_code, constraints_str = extract_constraints(processed_text)
-    input_stream = InputStream(clean_code)
-
-    lexer = pgsLexer(input_stream)
-    stream = CommonTokenStream(lexer)
-
-    parser = pgsParser(stream)
-    tree = parser.pgs()
-
-    if parser.getNumberOfSyntaxErrors() > 0:
-        raise ValueError("PG-Schema contains syntax errors")
-
-    visitor = PGSchemaToJsonVisitor()
-    visitor.visit(tree)
-
-    # riaggiunta dei vincoli
-    if constraints_str:
-        parsed_constraints = parse_constraints_to_json(constraints_str)
-        apply_property_constraints(visitor.json_schema, parsed_constraints, visitor.alias_table)
-        apply_semantic_constraints(visitor.json_schema, parsed_constraints)
-
-    return visitor.json_schema
-
-
-def extract_constraints(input_pgs_code):
-    """
-    Estrae i vincoli dal codice PGS inserito in input e restituisce il codice "pulito" per ANTLR.
-    Restituisce: (clean_pgs_code, constraints_section)
-    """
-
-    # cerca in input_pgs_code, la prima occorrenza che corrisponde al pattern
-    found_constraints = re.search(r'(,\s*)?(\bFOR\s+\(.*)', input_pgs_code, re.IGNORECASE | re.DOTALL)
-
-    if found_constraints:
-        constraints_block = found_constraints.group(2)
-
-        last_brace = constraints_block.rfind('}')  # rimuovo la graffa
-        if last_brace != -1:
-            constraints_block = constraints_block[:last_brace].strip()
-
-        clean_pgs_code = input_pgs_code[:found_constraints.start()] + "\n}"  # aggiungo la graffa di chiusura
-        return clean_pgs_code, constraints_block
-
-    return input_pgs_code, ""
-
-
-def parse_constraints_to_json(constraints_block):
-
-    constraints_list = []
-
-    # separo i diversi blocchi FOR
-    pattern = r'\bFOR\s*\(([^)]+)\)\s*(.*?)(?=\s*(?:,\s*)?\bFOR|$)'
-    matches = re.finditer(pattern, constraints_block, re.IGNORECASE | re.DOTALL)
-
-    for m in matches:
-        context = m.group(1).strip()  # es: x:persontype
-        rule_str = m.group(2).strip()  # es: EXCLUSIVE MANDATORY SINGLETON x.id
-
-        # estraggo qualificatori
-        qualifiers = []
-        for q in ["EXCLUSIVE", "MANDATORY", "SINGLETON"]:
-            if re.search(rf'\b{q}\b', rule_str):
-                qualifiers.append(q)
-                rule_str = re.sub(rf'\b{q}\b', '', rule_str).strip()
-
-        # estraggo clausole
-        target = ""
-        within_clause = None
-        where_clause = None
-
-        if re.search(r'\bWHERE\b', rule_str):
-            rule_str, where_str = re.split(r'\bWHERE\b', rule_str, maxsplit=1)
-            where_clause = where_str.strip()
-
-        if re.search(r'\bWITHIN\b', rule_str):
-            rule_str, within_str = re.split(r'\bWITHIN\b', rule_str, maxsplit=1)
-            within_clause = within_str.strip()
-
-        target = rule_str.strip()
-        if target.endswith(','):
-            target = target[:-1].strip()
-
-        constraint_obj = {
-            "context": context,
-            "qualifiers": qualifiers,
-            "target": target
-        }
-        if within_clause: constraint_obj["within"] = within_clause
-        if where_clause: constraint_obj["where"] = where_clause
-
-        constraints_list.append(constraint_obj)
-    return constraints_list
-
-
-def apply_property_constraints(json_schema, parsed_constraints, alias_table):
-    """
-    Applica i vincoli (identificatori, unicità e confronti di valori) alle proprietà dei nodi,
-    leggendoli dalla lista dei vincoli parsati.
-    """
-    for constraint in parsed_constraints:
-        quals = set(constraint.get("qualifiers", []))
-        context = constraint.get("context", "")
-        target_string = constraint.get("target", "")
-        within_clause = constraint.get("within")
-
-        # Se non c'è il contesto base (es. x:personType), saltiamo
-        if not context or ":" not in context:
-            continue
-
-        ctx_var, raw_type = [part.strip() for part in context.split(":", 1)]
-        clean_type = raw_type.lower().replace("type", "")
-
-        # 1. Controlliamo se raw_type esiste come alias (es. "customertype")
-        target_node_id = alias_table.get(raw_type.lower())
-
-        def find_target_entity(schema, entity_id, entity_name):
-            # 1. Cerca nei nodi
-            for n in schema.get("nodes", []):
-                if entity_id and n.get("id") == entity_id:
-                    return n
-                elif not entity_id and n.get("caption", "").lower() == entity_name:
-                    return n
-
-            # 2. Cerca nelle relazioni
-            for r in schema.get("relationships", []):
-                if entity_id and r.get("id") == entity_id:
-                    return r
-                elif not entity_id and (r.get("type", "").lower() == entity_name or r.get("original_type_name", "").lower().replace("type", "") == entity_name):
-                    return r
-            return None
-
-        target_node = find_target_entity(json_schema, target_node_id, clean_type)
-
-        if not target_node:
-            continue
-
-        # =========================================================
-        # CASO 1: Confronto matematico (es. x.salary >= 0)
-        # =========================================================
-        if not within_clause and any(op in target_string for op in ['>=', '<=', '>', '<', '=', '!=']):
-
-            conditions = re.split(r'\s+AND\s+', target_string, flags=re.IGNORECASE)
-
-            for condition in conditions:
-                comp_match = re.search(r'^\s*(\w+)\.(\w+)\s*(>=|<=|>|<|=|!=)\s*(.+?)\s*$', condition)
-
-                if comp_match:
-                    tgt_var, prop_name, operator, value_str = comp_match.groups()
-
-                    if ctx_var == tgt_var:
-                        try:
-                            parsed_value = float(value_str) if '.' in value_str else int(value_str)
-                        except ValueError:
-                            parsed_value = value_str.strip("'\"")
-
-                        constraint_obj = {
-                            "on": prop_name,
-                            "type": "property_value",
-                            "operator": operator,
-                            "value": parsed_value
-                        }
-
-                        if "constraints" not in target_node:
-                            target_node["constraints"] = []
-                        target_node["constraints"].append(constraint_obj)
-
-                        if "MANDATORY" in quals and prop_name in target_node.get("properties", {}):
-                            target_node["properties"][prop_name]["requiredType"] = "required"
-
-        # =========================================================
-        # CASO 2: Proprietà semplice (es. EXCLUSIVE x.id)
-        # =========================================================
-        elif "." in target_string and not within_clause:
-            tgt_var, prop_name = [part.strip() for part in target_string.split(".", 1)]
-
-            if ctx_var == tgt_var:
-                is_exclusive = "EXCLUSIVE" in quals
-                is_mandatory = "MANDATORY" in quals
-                is_singleton = "SINGLETON" in quals
-
-                properties = target_node.get("properties", {})
-                if prop_name in properties:
-                    if is_exclusive and is_mandatory and is_singleton:
-                        properties[prop_name]["requiredType"] = "identifier"
-                    elif is_exclusive:
-                        properties[prop_name]["unique"] = True
-
-        # =========================================================
-        # CASO 3: È un vincolo senza punto (es. DISJOINT FROM)
-        # =========================================================
-        else:
-            disjoint_match = re.search(r'\((\w+):\s*!(\w+)\)', target_string)
-
-            if disjoint_match:
-                tgt_var = disjoint_match.group(1)  # 'x'
-                raw_disjoint_type = disjoint_match.group(2)  # 'employeeType'
-
-                if ctx_var == tgt_var and "MANDATORY" in quals:
-                    clean_disjoint_type = raw_disjoint_type.lower().replace("type", "")
-
-                    # Usa la alias_table per trovare il nodo disgiunto
-                    disjoint_node_id = alias_table.get(raw_disjoint_type.lower())
-                    disjoint_node = find_target_entity(json_schema, disjoint_node_id, clean_disjoint_type)
-
-                    final_disjoint_caption = disjoint_node.get("caption") if disjoint_node else clean_disjoint_type.capitalize()
-                    final_target_caption = target_node.get("caption", clean_type.capitalize())
-
-                    constraint_obj = {
-                        "type": "disjoint",
-                        "node": final_disjoint_caption
-                    }
-
-                    # 1. Aggiungiamo il vincolo al nodo
-                    if "constraints" not in target_node:
-                        target_node["constraints"] = []
-                    if constraint_obj not in target_node["constraints"]:
-                        target_node["constraints"].append(constraint_obj)
-
-                    # 2. Aggiungiamo il vincolo al nodo reciproco
-                    if disjoint_node:
-                        reciprocal_constraint = {
-                            "type": "disjoint",
-                            "node": final_target_caption
-                        }
-                        if "constraints" not in disjoint_node:
-                            disjoint_node["constraints"] = []
-                        if reciprocal_constraint not in disjoint_node["constraints"]:
-                            disjoint_node["constraints"].append(reciprocal_constraint)
-
-
-def apply_semantic_constraints(json_schema, parsed_constraints):
-    for constraint in parsed_constraints:
-        context_raw = constraint.get("context", "")
-
-        if ":" not in context_raw:
-            continue
-
-        # nodo source
-        ctx_var, raw_type = [p.strip() for p in context_raw.split(":", 1)]
-        clean_source_type = raw_type.lower().replace("type", "")
-
-        quals = constraint.get("qualifiers", [])
-        within = constraint.get("within", "")
-        where = constraint.get("where", "")
-
-        # =======================
-        # CASO 1: Uguaglianza
-        # =======================
-        if "MANDATORY" in quals and within and where and "=" in where:
-            target_match = re.search(r'(\w+):\s*(\w+)', within)
-            where_match = re.search(r'(\w+)\.(\w+)\s*=\s*(\w+)\.(\w+)', where)
-
-            if target_match and where_match:
-                raw_target = target_match.group(2)
-                v1, p1, v2, p2 = where_match.groups()
-
-                source_prop = p1 if v1 == ctx_var else p2
-                target_prop = p2 if v1 == ctx_var else p1
-
-                # 1. Recuperiamo le caption REALI dal JSON per evitare errori con i nodi composti
-                real_source_caption = raw_type.replace("type", "").capitalize()  # Fallback
-                real_target_caption = raw_target.replace("type", "").capitalize()  # Fallback
-
-                for node in json_schema.get("nodes", []):
-                    orig_name = node.get("original_type_name", "").lower()
-                    if orig_name == raw_type.lower():
-                        real_source_caption = node.get("caption", "")
-                    elif orig_name == raw_target.lower():
-                        real_target_caption = node.get("caption", "")
-
-                # 2. Costruiamo i vincoli usando le caption esatte
-                constraint_obj_source = {
-                    "on": source_prop,
-                    "type": "equal",
-                    "target": f"{real_target_caption}.{target_prop}"
-                }
-
-                constraint_obj_target = {
-                    "on": target_prop,
-                    "type": "equal",
-                    "target": f"{real_source_caption}.{source_prop}"
-                }
-
-                # 3. Assegniamo i vincoli speculari ai nodi corretti
-                for node in json_schema.get("nodes", []):
-                    orig_name = node.get("original_type_name", "").lower()
-
-                    # Applichiamo al nodo source
-                    if orig_name == raw_type.lower():
-                        if "constraints" not in node:
-                            node["constraints"] = []
-                        if constraint_obj_source not in node["constraints"]:
-                            node["constraints"].append(constraint_obj_source)
-
-                    # Applichiamo al nodo target speculare
-                    elif orig_name == raw_target.lower():
-                        if "constraints" not in node:
-                            node["constraints"] = []
-                        if constraint_obj_target not in node["constraints"]:
-                            node["constraints"].append(constraint_obj_target)
-
-        # ==========================================
-        # CASO 2: Cardinalità
-        # ==========================================
-        elif within and not where:
-            rel_match = re.search(r'\[(?:\w+\s*)?:\s*([^\]]+)\]', within)
-            if rel_match:
-                raw_rel_content = rel_match.group(1).strip()  # Es: "friendType & Bestie?" o "responsibleType"
-
-                if "&" in raw_rel_content:
-                    parts = [p.strip() for p in raw_rel_content.split("&")]
-                    base_rel = parts[0].lower().replace("type", "").capitalize()
-                    target_prop = parts[1].replace("?", "").lower()
-                else:
-                    base_rel = raw_rel_content.lower().replace("type", "").capitalize()
-                    target_prop = None
-
-                if not target_prop:
-                    # CASO A: Relazione Semplice
-                    for rel in json_schema.get("relationships", []):
-                        if rel.get("type", "").lower() == base_rel.lower():
-                            if "SINGLETON" in quals:
-                                rel["target_maximum_cardinality"] = 1
-                            if "MANDATORY" in quals:
-                                rel["target_minimum_cardinality"] = 1
-                else:
-                    # CASO B: Relazione Reificata
-                    new_constraints = []
-
-                    if "SINGLETON" in quals:
-                        new_constraints.append({
-                            "type": "max_cardinality",
-                            "limit": 1,
-                            "attributes": ["source"]
-                        })
-
-                    if "MANDATORY" in quals:
-                        new_constraints.append({
-                            "type": "min_cardinality",
-                            "limit": 1,
-                            "attributes": ["source"]
-                        })
-
-                    if "EXCLUSIVE" in quals:
-                        new_constraints.append({
-                            "type": "max_cardinality",
-                            "limit": 1,
-                            "attributes": ["target"]
-                        })
-
-                    reified_node_caption = target_prop.capitalize()
-
-                    for c in new_constraints:
-                        for node in json_schema.get("nodes", []):
-                            if node.get("caption", "") == reified_node_caption:
-                                if "constraints" not in node:
-                                    node["constraints"] = []
-                                if c not in node["constraints"]:
-                                    node["constraints"].append(c)
-    return
+from .grammar.pgsVisitor import pgsVisitor
 
 
 class PGSchemaToJsonVisitor(pgsVisitor):
@@ -434,7 +36,7 @@ class PGSchemaToJsonVisitor(pgsVisitor):
         return ident
 
     # ====================
-    # GESTIONE DEL GRAFO
+    # GRAPH
     # ====================
     def visitGraphType(self, ctx):
         if ctx.typeName():
@@ -457,7 +59,7 @@ class PGSchemaToJsonVisitor(pgsVisitor):
         return self.json_schema
 
     # ====================
-    # GESTIONE DEI NODI
+    # NODES
     # ====================
     def visitCreateNodeType(self, ctx):
         if ctx.ABSTRACT():
@@ -493,13 +95,13 @@ class PGSchemaToJsonVisitor(pgsVisitor):
 
             # EQUALITY CASE
             if clean_base in right_bases:
-                logic_root_id, logic_root_name = self._evaluate_label_spec(lbl_prop.labelSpec())  # nodo radice restituito
+                logic_root_id, logic_root_name = self._evaluate_label_spec(lbl_prop.labelSpec())  # the returned root node
                 if logic_root_id:
                     self.alias_table[raw_typename.lower()] = logic_root_id
                     logic_node = self._get_node_by_id(logic_root_id)
 
                     if logic_node:
-                        # Assegniamo la caption generata
+                        # Assign the generated caption
                         logic_node["caption"] = logic_root_name
 
                         if "?" in ctx.getText() and not logic_node["caption"].endswith("OPT"):
@@ -507,7 +109,7 @@ class PGSchemaToJsonVisitor(pgsVisitor):
 
                         for r_name, is_opt in right_nodes_info:
                             target_id = self._get_or_create_elem(r_name)
-                            # Troviamo la freccia corrispondente a questo ramo e applichiamo l'opzionalità corretta
+                            # Find the arrow of this branch and set whether it is optional
                             for r in self.json_schema["relationships"]:
                                 if r["fromId"] == logic_root_id and r["toId"] == target_id:
                                     r["required"] = not is_opt
@@ -529,11 +131,11 @@ class PGSchemaToJsonVisitor(pgsVisitor):
             # BASE CASE
             else:
                 raw_spec_text = lbl_prop.labelSpec().getText()
-                # La logica è complessa SOLO se ci sono sia AND che OR contemporaneamente,
-                # oppure se ci sono delle parentesi che alterano la precedenza logica.
+                # The logic is complex ONLY if there are both AND and OR,
+                # or if parentheses change the precedence.
                 is_complex_logic = ('|' in raw_spec_text and '&' in raw_spec_text) or ('(' in raw_spec_text)
 
-                # Caso con combinazioni di operatori (es. NameType : A | B | (A&B))
+                # Combination of operators (e.g. NameType : A | B | (A&B))
                 if is_complex_logic:
                     logic_root_id, logic_root_name = self._evaluate_label_spec(lbl_prop.labelSpec())
 
@@ -615,8 +217,8 @@ class PGSchemaToJsonVisitor(pgsVisitor):
 
     def _parse_node_label_spec(self, label_spec):
         """
-        Analizza le label spec dei nodi per estrarre i nomi e identificare se sono opzionali (?).
-        Restituisce una lista di tuple: (nome_nodo, is_optional)
+        Read the names in the label spec of a node, and whether they are optional (?).
+        Return a list of tuples (node_name, is_optional).
         """
         tokens = []
 
@@ -664,7 +266,7 @@ class PGSchemaToJsonVisitor(pgsVisitor):
         return results, is_xor
 
     # ====================================
-    # GESTIONE DELLE PROPRIETÀ E LABEL
+    # PROPERTIES AND LABELS
     # ====================================
     def visitLabelSpec(self, ctx):
         if getattr(self, "ignore_label_spec", False):
@@ -734,7 +336,7 @@ class PGSchemaToJsonVisitor(pgsVisitor):
         return self.visitChildren(ctx)
 
     # ===================================
-    # GESTIONE DELLE RELAZIONI (ARCHI)
+    # RELATIONSHIPS (EDGES)
     # ===================================
     def visitCreateEdgeType(self, ctx):
         if ctx.ABSTRACT():
@@ -776,14 +378,14 @@ class PGSchemaToJsonVisitor(pgsVisitor):
             if is_xor:
                 handler_function = self._handle_xor_case
             elif is_and:
-                # Se c'è un '&' ma ci stiamo riferendo a nomi di relazioni base ("Knows & Likes") usiamo l'AND
-                # Se c'è un '&' ma ci riferiamo a tipi ("friendType & enemyType") usiamo l'ereditarietà
+                # An '&' between names of base relationships ("Knows & Likes") means AND
+                # An '&' between types ("friendType & enemyType") means inheritance
                 if any(r[0].replace("?", "").strip().lower().endswith("type") for r in right_nodes_info):
                     handler_function = self._handle_inheritance_case
                 else:
                     handler_function = self._handle_and_case
             else:
-                # CASO SINGOLO (Es. buddyType : friendType) -> Ereditarietà Diretta!
+                # SINGLE CASE (e.g. buddyType : friendType) -> direct inheritance
                 rel_name_clean = self.current_rel["type"].lower().replace("_", "")
 
                 parent_raw = self.temp_parents[0]
@@ -791,18 +393,18 @@ class PGSchemaToJsonVisitor(pgsVisitor):
                 parent_name_clean_norm = parent_name_clean.replace("_", "")
 
                 if rel_name_clean == parent_name_clean_norm:
-                    # Se i nomi coincidono (es. "buddy" == "buddy" o "takenfrom" == "takenfrom"), è una normale relazione!
+                    # If the names match (e.g. "buddy" == "buddy" or "takenfrom" == "takenfrom"), it is a normal relationship
                     handler_function = None
                     self.current_rel["type"] = parent_raw.replace("?", "").strip().capitalize()
 
                 elif parent_raw.replace("?", "").strip().lower().endswith("type"):
-                    # Caso 4: (buddyType : friendType) -> Se la label è un "...Type", allora è ereditarietà
+                    # Case 4: (buddyType : friendType) -> a label like "...Type" means inheritance
                     handler_function = self._handle_inheritance_case
                 else:
-                    # Caso 2: (friendType : Knows) -> È una reificazione singola! Usiamo la logica dell'AND
+                    # Case 2: (friendType : Knows) -> single reification, handled as an AND
                     handler_function = self._handle_and_case
 
-            # Leggiamo le proprietà (es. {since DATE, causal BOOL})
+            # Read the properties (e.g. {since DATE, causal BOOL})
             self.ignore_label_spec = True
             self.visit(middle)
             self.ignore_label_spec = False
@@ -850,8 +452,8 @@ class PGSchemaToJsonVisitor(pgsVisitor):
 
     def _parse_edge_label_spec(self, label_spec):
         """
-        Analizza le label spec degli archi per estrarre nodi, opzionalità (?) e operatori logici (&, |).
-        Restituisce: (results_list, is_xor, is_and)
+        Read the nodes in the label spec of an edge, whether they are optional (?), and the operators (&, |).
+        Return (results_list, is_xor, is_and).
         """
         tokens = []
 
@@ -913,7 +515,7 @@ class PGSchemaToJsonVisitor(pgsVisitor):
             "navigation": "None"
         }
 
-    # --- HELPER LOGICI ---
+    # --- LOGIC HELPERS ---
     def _is_xor_case(self):
         return hasattr(self, "temp_parents") and self.temp_parents and getattr(self, "temp_operator", None) == "|"
 
@@ -942,7 +544,7 @@ class PGSchemaToJsonVisitor(pgsVisitor):
         return f"{src} {base_name.capitalize()} {tgt}"
 
     def _build_reified_node(self, node, source_caption, target_caption, extra_properties=None):
-        """Centralizza la logica di inizializzazione di un nodo reificato."""
+        """Initialize a reified node."""
         if not node:
             return
 
@@ -1007,10 +609,10 @@ class PGSchemaToJsonVisitor(pgsVisitor):
                 for rel in self.json_schema["relationships"]:
                     if rel.get("type", "").upper() == node_name.upper() and rel.get("relationshipType") == "ASSOCIATION":
                         if already_reified:
-                            # Un nodo reificato ha un solo source/target: una seconda relazione con lo
-                            # stesso nome di tipo non puo' essere assorbita senza sovrascrivere la prima.
-                            # La lasciamo com'e' (relazione ASSOCIATION separata) invece di eliminarla,
-                            # per non perdere silenziosamente i suoi dati.
+                            # A reified node has a single source/target: a second relationship with the
+                            # same type name cannot be absorbed without overwriting the first one.
+                            # Leave it as it is (a separate ASSOCIATION relationship) instead of deleting it,
+                            # so that its data is not lost silently.
                             print(f"WARN: Multiple '{node_name}' relationships found while reifying '{parent_raw_clean}'; keeping the extra one as a separate ASSOCIATION.")
                             continue
 
@@ -1058,7 +660,7 @@ class PGSchemaToJsonVisitor(pgsVisitor):
 
             current_rel_name = self.current_rel["type"] if self.current_rel.get("type") else "Association"
 
-            # vincoli sulla relazione
+            # constraints on the relationship
             rel_c1 = {
                 "on": "fromId",
                 "type": "equal",
@@ -1085,7 +687,7 @@ class PGSchemaToJsonVisitor(pgsVisitor):
                 self._build_reified_node(aux_node, source_caption, target_caption)
                 aux_node["caption"] = self._generate_reified_caption(node_name, source_caption, target_caption)
 
-                # vincoli sul nodo reificato
+                # constraints on the reified node
                 if "constraints" not in aux_node:
                     aux_node["constraints"] = []
 
@@ -1188,7 +790,7 @@ class PGSchemaToJsonVisitor(pgsVisitor):
         if not lbl_prop or not lbl_prop.labelSpec():
             return []
 
-        # Generatore ricorsivo: non crea liste intermedie, molto più efficiente
+        # Recursive generator: more efficient, as it builds no intermediate lists
         def iter_names(label_spec):
             if not label_spec: return
 
@@ -1198,12 +800,12 @@ class PGSchemaToJsonVisitor(pgsVisitor):
             sub_specs = label_spec.labelSpec()
             if not sub_specs: return
 
-            # Normalizziamo a lista e iteriamo
+            # Normalize to a list and iterate
             sub_list = sub_specs if isinstance(sub_specs, list) else [sub_specs]
             for sub in sub_list:
                 yield from iter_names(sub)
 
-        # List comprehension per risolvere gli ID in modo compatto
+        # Resolve the IDs
         return [
             self.alias_table[name.lower()] if name.lower() in self.alias_table else self._get_or_create_elem(name)
             for name in iter_names(lbl_prop.labelSpec())
@@ -1211,24 +813,24 @@ class PGSchemaToJsonVisitor(pgsVisitor):
 
     def _resolve_reified_constraints(self):
         """
-        Fase di Linking (Pass 2): ripercorre i vincoli dopo che l'intero schema è stato parsato.
-        Corregge le referenze (fromId/toId -> source/target) se rileva che un'entità è stata reificata.
+        Linking (pass 2): go through the constraints again once the whole schema is parsed.
+        Fix the references (fromId/toId -> source/target) to entities that were reified.
         """
         for data in list(self.elem_table.values()):
             is_reified = data.get("note") == "reified"
 
             if "constraints" in data:
                 for c in data["constraints"]:
-                    # 1. Se questo nodo è reificato, modifichiamo le sue chiavi interne 'on'
+                    # 1. If this node is reified, change its internal 'on' keys
                     if is_reified:
                         if c.get("on") == "fromId": c["on"] = "source"
                         if c.get("on") == "toId": c["on"] = "target"
 
-                    # 2. Sistemiamo il 'target' del vincolo incrociato (es. Knows -> Friend.fromId)
+                    # 2. Fix the 'target' of the cross constraint (e.g. Knows -> Friend.fromId)
                     if "target" in c and isinstance(c["target"], str) and "." in c["target"]:
                         t_entity, t_prop = c["target"].split(".", 1)
 
-                        # [CORREZIONE] Ricerca "safe": guardiamo se esiste senza crearlo!
+                        # Safe lookup: check whether it exists without creating it
                         _, clean_t_entity, _ = self._parse_label(t_entity)
                         t_node = None
                         for v in self.elem_table.values():
@@ -1236,7 +838,7 @@ class PGSchemaToJsonVisitor(pgsVisitor):
                                 t_node = v
                                 break
 
-                        # Se l'abbiamo trovato ed è reificato, aggiorniamo il vincolo
+                        # If found and reified, update the constraint
                         if t_node and t_node.get("note") == "reified":
                             if t_prop == "fromId": c["target"] = f"{t_entity}.source"
                             if t_prop == "toId": c["target"] = f"{t_entity}.target"

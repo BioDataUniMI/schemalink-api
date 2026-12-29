@@ -483,7 +483,7 @@ ALTER TABLE ONLY public.usersubscribespolicy
 -- PostgreSQL database dump complete
 --
 
--- 3. Collego l’utente admin alla nuova policy
+-- Subscribe the admin user to the admin policy
 INSERT INTO public.usersubscribespolicy (username, startdate, enddate, requestdate, status, numoperations, policyname)
 VALUES (
   'schemalink', 
@@ -513,3 +513,39 @@ ALTER TABLE public.usermadeextraction
     ADD COLUMN IF NOT EXISTS result_json text,
     ADD COLUMN IF NOT EXISTS call_count integer,
     ADD COLUMN IF NOT EXISTS extraction_status character varying(16) DEFAULT 'success';
+
+-- Operations added after the first release. Usage of an operation cannot be recorded without its row
+-- (foreign key on usermadeoperation). To update an existing database, run only this section:
+--   sed -n '/^-- Operations added after/,$p' authentication_database.sql | psql -h localhost -U postgres -d Authentication
+-- It is safe to run multiple times.
+BEGIN;
+INSERT INTO public.operation (name, target, description)
+VALUES
+    -- The row AddAttributeToRelationship above has a typo: this is the name that the app uses.
+    ('AddAttributesToRelationship', 'relation', 'add relevant attributes to a relationship'),
+    ('SuggestRelationships', 'subgraph', 'suggest new associations between two or more selected classes'),
+    ('ExtractSuperclass', 'subgraph', 'move the attributes shared by two or more selected classes to a new superclass'),
+    ('GenerateClassGuidelines', 'class', 'generate extraction guidelines for the class'),
+    ('GenerateRelationshipGuidelines', 'relation', 'generate extraction guidelines for the association'),
+    ('GenerateSubschemaGuidelines', 'subgraph', 'generate extraction guidelines for the associations and classes belonging to the subgraph'),
+    ('GenerateSchemaGuidelines', NULL, 'generate the general entity and relation extraction guidelines of the schema')
+ON CONFLICT DO NOTHING;
+INSERT INTO public.operationiscategory (operationname, categoryname)
+VALUES
+    ('SuggestRelationships', 'add'),
+    ('ExtractSuperclass', 'add'),
+    ('GenerateClassGuidelines', 'add'),
+    ('GenerateRelationshipGuidelines', 'add'),
+    ('GenerateSubschemaGuidelines', 'add'),
+    ('GenerateSchemaGuidelines', 'add')
+ON CONFLICT DO NOTHING;
+-- Categories of all the other operations.
+INSERT INTO public.operationiscategory (operationname, categoryname)
+SELECT name, CASE WHEN name LIKE 'Fix%' THEN 'fix' ELSE 'add' END
+FROM public.operation
+WHERE name LIKE 'Fix%' OR name LIKE 'Add%' OR name LIKE 'Annotate%'
+ON CONFLICT DO NOTHING;
+INSERT INTO public.operationiscategory (operationname, categoryname)
+VALUES ('ExplainRelationship', 'explain')
+ON CONFLICT DO NOTHING;
+COMMIT;

@@ -79,7 +79,7 @@ def comma_string_to_list(value):
         return value
     if "," not in value:
         #return value
-        return [value] #se vogliamo una lista di un solo elemento come id_prefixes
+        return [value] #for a list of one element, like id_prefixes
     return [item.strip() for item in value.split(",") if item.strip()]
 
 def fix_yaml_lists(data):
@@ -134,13 +134,13 @@ def load_yaml_source(yaml_input):
 # In[8]:
 
 
-### non serve più?
+### no longer needed?
 def collect_ontologies_from_yaml(yaml_file, ontodictk):
     data = load_yaml_source(yaml_file)
     #print('data:',data)
     ontok = set()
     ontomis = set()
-    # Per sicurezza trasformiamo le chiavi in minuscolo
+    # Lowercase the keys, to be safe
     ontodictk = {key.lower() for key in ontodictk}
     #print('ontodictk:',ontodictk)
 
@@ -159,10 +159,10 @@ def collect_ontologies_from_yaml(yaml_file, ontodictk):
     for class_name, class_data in classes.items():
         if not isinstance(class_data, dict):
             continue
-        # Controlla id_prefixes
+        # Check id_prefixes
         for prefix in class_data.get("id_prefixes", []):
             check_value(prefix)
-        # Controlla annotations -> annotators
+        # Check annotations -> annotators
         annotations = class_data.get("annotations", {})
         if isinstance(annotations, dict):
             for annotator in annotations.get("annotators", []):
@@ -179,7 +179,7 @@ def collect_ontologies_from_yaml2(yaml_file, ontodictk):
     ontok = set()
     ontomis = set()  
     ontodictbyc = {}
-    # Per sicurezza trasformiamo le chiavi in minuscolo
+    # Lowercase the keys, to be safe
     ontodictk = {key.lower() for key in ontodictk}
     #print('ontodictk:',ontodictk)
 
@@ -200,10 +200,10 @@ def collect_ontologies_from_yaml2(yaml_file, ontodictk):
         ontoclass = set()
         if not isinstance(class_data, dict):
             continue       
-        # Controlla id_prefixes
+        # Check id_prefixes
         for prefix in class_data.get("id_prefixes", []):
             check_value(prefix)
-        # Controlla annotations -> annotators
+        # Check annotations -> annotators
         annotations = class_data.get("annotations", {})
         if isinstance(annotations, dict):
             for annotator in annotations.get("annotators", []):
@@ -301,7 +301,7 @@ def set_ex_case(setcode):
 
 
 def load_yaml_data(yaml_content): # file_name with .yaml extension
-    # qui devo creare fixed.yaml e usare questo TODO
+    # TODO: create fixed.yaml here and use this
     json_object = convert(yaml_content)
     return json_object
 
@@ -359,29 +359,29 @@ def get_path_input_file(file_name, subdir_name = None):
 
 
 def initialize_positions(num_nodes, width, height, fixed_nodes=None):
-    """Genera posizioni casuali iniziali per i nodi non fissi."""
+    """Generate random initial positions for the nodes that are not fixed."""
     positions = np.random.rand(num_nodes, 2) * [width, height]
     if fixed_nodes is not None:
         for idx, coord in fixed_nodes.items():
-            positions[idx] = coord  # Imposta le posizioni fisse
+            positions[idx] = coord  # Set the fixed positions
     return positions
 
 def compute_repulsion(positions, repulsion_strength, node_radius, fixed_mask):
-    """Calcola le forze di repulsione tra i nodi, considerando la loro dimensione."""
+    """Compute the repulsion forces between the nodes, considering their size."""
     num_nodes = len(positions)
     forces = np.zeros_like(positions)
 
     for i in range(num_nodes):
-        if fixed_mask[i]:  # I nodi fissi non si spostano
+        if fixed_mask[i]:  # Fixed nodes do not move
             continue
         for j in range(num_nodes):
             if i == j:
                 continue
             delta = positions[i] - positions[j]
-            distance = np.linalg.norm(delta) + 1e-6  # Evita divisioni per zero
-            min_distance = 4 * node_radius  # Distanza minima tra i centri dei nodi
+            distance = np.linalg.norm(delta) + 1e-6  # Avoid divisions by zero
+            min_distance = 4 * node_radius  # Minimum distance between the centers of the nodes
 
-            if distance < min_distance:  # Se troppo vicini, aumenta la repulsione
+            if distance < min_distance:  # If too close, increase the repulsion
                 force_magnitude = repulsion_strength / (distance ** 2) + 100
             else:
                 force_magnitude = repulsion_strength / (distance ** 2)
@@ -392,23 +392,23 @@ def compute_repulsion(positions, repulsion_strength, node_radius, fixed_mask):
     return forces
 
 def update_positions(positions, forces, width, height, fixed_mask):
-    """Aggiorna le posizioni dei nodi basandosi sulle forze calcolate."""
+    """Update the positions of the nodes from the computed forces."""
     for i in range(len(positions)):
-        if not fixed_mask[i]:  # I nodi fissi non si spostano
+        if not fixed_mask[i]:  # Fixed nodes do not move
             positions[i] += forces[i]
-    positions = np.clip(positions, 0, [width, height])  # Mantieni i nodi nell'area
+    positions = np.clip(positions, 0, [width, height])  # Keep the nodes in the area
     return positions
 
 def calculate_node_positions(num_nodes, width=900, height=600, iterations=100, repulsion_strength=100, node_radius=50, fixed_nodes=None):
     """
-    Genera posizioni per `num_nodes` nodi, permettendo di fissare alcune posizioni, evitando collisioni con i nodi fissi.
+    Generate positions for `num_nodes` nodes. Some can be fixed, and the others do not collide with them.
     Args:
-        fixed_nodes (dict): Dizionario con {indice: [x, y]} per i nodi fissi.
+        fixed_nodes (dict): Dictionary of {index: [x, y]} for the fixed nodes.
     Returns:
-        dict: Un dizionario con le coordinate x, y dei nodi.
+        dict: A dictionary with the x, y coordinates of the nodes.
     """
     if num_nodes <= 0:
-        raise ValueError("Il numero di nodi deve essere maggiore di 0.")
+        raise ValueError("The number of nodes must be greater than 0.")
 
     fixed_nodes = fixed_nodes or {}
     fixed_mask = np.array([i in fixed_nodes for i in range(num_nodes)])
@@ -786,21 +786,21 @@ def check_size(container,element,threshold=1):
 
 def normalize_inlined_attributes(repr_dict):
     """
-    Per ogni attributo con:
+    For each attribute with:
       - inlined == True
-      - range uguale al caption di una classe/nodo
+      - range equal to the caption of a class/node
 
-    applica queste trasformazioni:
-      - sostituisce "required" con "requiredType":
-            "required" se required == True
-            "optional" altrimenti
-      - aggiunge "collectionType": "list" se multivalued == True
-      - rimuove: required, multivalued, inlined_as_list
+    apply these changes:
+      - replace "required" with "requiredType":
+            "required" if required == True
+            "optional" otherwise
+      - add "collectionType": "list" if multivalued == True
+      - remove: required, multivalued, inlined_as_list
 
-    La trasformazione viene applicata:
-      - alle properties dei nodes
-      - alle properties annidate dentro le relationships
-      - ad eventuali dict annidati ricorsivamente
+    They apply to:
+      - the properties of the nodes
+      - the properties nested in the relationships
+      - any nested dict, recursively
     """
     class_names = {
         node["caption"]
@@ -842,24 +842,24 @@ def normalize_inlined_attributes(repr_dict):
                 #adim = get_a_dim(ec,minc,maxc)
                 attr_dict["minDimensions"] = 0
                 attr_dict["maxDimensions"] = 'N'
-                if (maxc and (not minc) and (not ec)): # solo max
+                if (maxc and (not minc) and (not ec)): # only max
                     if(maxc > 0):
                         attr_dict["maxDimensions"] = maxc
                     else:
                         attr_dict["collectionType"] = "list"
-                if (minc and (not maxc) and (not ec)): # solo min
+                if (minc and (not maxc) and (not ec)): # only min
                     if(minc > 0):
                         attr_dict["minDimensions"] = minc
                     else:
                         attr_dict["collectionType"] = "list"
-                #if (ec and (not maxc) and (not minc)): # solo ec
-                if (ec): # ec vince
+                #if (ec and (not maxc) and (not minc)): # only ec
+                if (ec): # ec wins
                     if(ec > 0):
                         attr_dict["minDimensions"] = ec
                         attr_dict["maxDimensions"] = ec
                     else:
                         attr_dict["collectionType"] = "list"
-                if (maxc and minc and (not ec)): # solo min e max
+                if (maxc and minc and (not ec)): # only min and max
                     if((minc > maxc) or (maxc < minc) or (minc < 0) or (maxc < 1)):
                         attr_dict["minDimensions"] = minc
                         attr_dict["maxDimensions"] = maxc   
@@ -899,7 +899,7 @@ def normalize_inlined_attributes(repr_dict):
     
     def visit(obj):
         if isinstance(obj, dict):
-            # se questo dict è un attributo target, trasformalo
+            # if this dict is a target attribute, transform it
             if is_class_range(obj):
                 transform_attribute(obj)
 
@@ -909,7 +909,7 @@ def normalize_inlined_attributes(repr_dict):
             if is_not_c_range(obj):
                 transform_base_attribute(obj)
             
-            # continua la visita ricorsiva
+            # continue the recursive visit
             for value in obj.values():
                 visit(value)
 
@@ -940,7 +940,7 @@ def get_visualization(repr):
     my_copy = repr.copy()
     mk = list(my_copy["metadata"].keys())
     mv = list(my_copy["metadata"].values())
-    exclude_list = [] # QUALI CAMPI METADATA DEVONO ESSERE ESCLUSI?
+    exclude_list = [] # WHICH METADATA FIELDS SHOULD BE EXCLUDED?
     #print(mk,mv,exclude_list) if test else None
     for t in range(len(mk)):
         if(mk[t] not in exclude_list):
@@ -1038,7 +1038,7 @@ def init_translation(json_object,obyc,ebyc):
         else:
             #d_out["nodes"].append(set_node("n" + str(i),n[i],{},{},'',positions[i],obyc[n[i]]))
             d_out["nodes"].append(set_node2("n" + str(i),n[i],{},{},'',positions[i],obyc[n[i]],ebyc[n[i]]))
-        # RIEMPIRE ONTOLOGIE ED ESEMPI PER NODI
+        # FILL IN ONTOLOGIES AND EXAMPLES FOR NODES
         if ('attributes' in class_children):
             nprops = list(json_object["classes"][n[i]]["attributes"].keys())
             for j in range(len(nprops)):
@@ -1080,7 +1080,7 @@ def transform_case_1_1(subset_node, int_repr,referred_caption,referred_val,idr):
     type = referred_val
     print('type:',type) if verbose else None
     #print('rel_id:',rel_id,'from_node',from_node,'--- to_node',to_node, ' --- snprops:', snprops) if verbose else None
-    int_repr["relationships"].append(set_relationship(rel_id,type,from_node,to_node)) # imposta "source_minimum_cardinality": 0 e "source_maximum_cardinality": 1
+    int_repr["relationships"].append(set_relationship(rel_id,type,from_node,to_node)) # set "source_minimum_cardinality": 0 and "source_maximum_cardinality": 1
     pos_rel = find_position_by_id(int_repr["relationships"],rel_id)
     if subset_node["properties"][referred_val].get("required"):
         int_repr["relationships"][pos_rel]["source_minimum_cardinality"]=1
@@ -1102,13 +1102,13 @@ def transform_case_1_1(subset_node, int_repr,referred_caption,referred_val,idr):
             #print('###1',snprops[j])
             #print('###2',subset_node["properties"][referred_val][snprops[j]])
             #print('###3',collect_examples_from_dict(subset_node["properties"][referred_val][snprops[j]]))
-            # POSSONO ESSERCI ONTOLOGIE?
+            # CAN THERE BE ONTOLOGIES?
             int_repr["relationships"][pos_rel]['examples'] = collect_examples_from_dict(subset_node["properties"][referred_val][snprops[j]]) #collect_examples_from_dict(int_repr["relationships"][pos_rel][snprops[j]])
     int_repr["relationships"][pos_rel]["navigation"] = "Directional"
     #del int_repr["nodes"][i]["properties"][referred_val]
     print('int_repr["relationships"][pos_rel]:',int_repr["relationships"][pos_rel]) if verbose else None
     pos_node = find_position_by_id(int_repr["nodes"],subset_node["id"])
-    del int_repr["nodes"][pos_node]["properties"][referred_val] # cancello il caso referred_val: a 
+    del int_repr["nodes"][pos_node]["properties"][referred_val] # delete the case referred_val: a
     print('END FUNCTION -> transform_case_1_1') if (verbose or detect) else None
     return int_repr
 
@@ -1116,7 +1116,7 @@ def transform_case_1_1(subset_node, int_repr,referred_caption,referred_val,idr):
 # In[32]:
 
 
-def test_card_case_5_1(current_node_vals,current_node_caption, int_repr): # deve essere 1,1 per trasformare la clase in relazione
+def test_card_case_5_1(current_node_vals,current_node_caption, int_repr): # must be 1,1 to turn the class into a relationship
     current_node_data = find_node_by_caption(int_repr, current_node_caption)
     cnprops = list(current_node_vals.values())
     for i in range(len(cnprops)):
@@ -1171,9 +1171,9 @@ def transform_case_5_1(current_node_vals,current_node_data, int_repr,idr,reif=Tr
                 int_repr["relationships"][pos_rel]["source_minimum_cardinality"] = acard["source_minimum_cardinality"]
                 int_repr["relationships"][pos_rel]["source_maximum_cardinality"] = acard["source_maximum_cardinality"]
             if (scnprops[j] in ["annotations"]):
-                # POSSONO ESSERCI ONTOLOGIE?
+                # CAN THERE BE ONTOLOGIES?
                 int_repr["relationships"][pos_rel]['examples'] = collect_examples_from_dict(current_node_data["properties"][cnprops[i]][scnprops[j]]) #int_repr["relationships"][pos_rel][scnprops[j]])
-#        int_repr["relationships"][pos2]['relationshipType'] = 'REIFICATION' # PROPOSTA!
+#        int_repr["relationships"][pos2]['relationshipType'] = 'REIFICATION' # PROPOSAL!
         #print(int_repr["relationships"][pos2])
 #        if current_node_data["properties"][cnprops[i]].get("required"):
 #            int_repr["relationships"][pos_rel]["source_minimum_cardinality"]=1
@@ -1238,11 +1238,11 @@ def transform_case_1_4(subset_node, subset_node2,  int_repr, referred_val, idr):
             int_repr["relationships"][pos_rel]["source_minimum_cardinality"] = acard["source_minimum_cardinality"]
             int_repr["relationships"][pos_rel]["source_maximum_cardinality"] = acard["source_maximum_cardinality"]
         if (snprops[j] in ["annotations"]):
-            # POSSONO ESSERCI ONTOLOGIE?
+            # CAN THERE BE ONTOLOGIES?
             int_repr["relationships"][pos_rel]['examples'] = collect_examples_from_dict(subset_node["properties"][referred_val][snprops[j]]) #int_repr["relationships"][pos_rel][snprops[j]])
     for j2 in range(len(snprops2)):
         #if (snprops[j]!="range"):
-        if (snprops2[j2] not in ["range","inlined","required","multivalued","dict_card","description","annotations"]):# DA TENERE O COMMENTARE?
+        if (snprops2[j2] not in ["range","inlined","required","multivalued","dict_card","description","annotations"]):# KEEP OR COMMENT OUT?
             int_repr["relationships"][pos_rel][snprops[j2]] = subset_node2["properties"][referred_val][snprops[j2]]
         if (snprops2[j2] in ["description"]):
             int_repr["relationships"][pos_rel]["properties"]["description_to"] = subset_node2["properties"][referred_val][snprops[j2]]
@@ -1255,9 +1255,9 @@ def transform_case_1_4(subset_node, subset_node2,  int_repr, referred_val, idr):
             int_repr["relationships"][pos_rel]["target_minimum_cardinality"] = acard2["source_minimum_cardinality"]
             int_repr["relationships"][pos_rel]["target_maximum_cardinality"] = acard2["source_maximum_cardinality"]
         if (snprops2[j2] in ["annotations"]):
-            # POSSONO ESSERCI ONTOLOGIE?
+            # CAN THERE BE ONTOLOGIES?
             int_repr["relationships"][pos_rel]['examples'] += collect_examples_from_dict(subset_node2["properties"][referred_val][snprops[j2]]) #int_repr["relationships"][pos_rel][snprops[j2]])
-            #DEVE DIVENTARE SET?
+            #SHOULD THIS BECOME A SET?
             int_repr["relationships"][pos_rel]['examples'] = list(set(int_repr["relationships"][pos_rel]['examples']))
 #    if subset_node["properties"][referred_val].get("required"):
 #        int_repr["relationships"][pos_rel]["source_minimum_cardinality"]=1
@@ -1279,7 +1279,7 @@ def transform_case_1_4(subset_node, subset_node2,  int_repr, referred_val, idr):
 # In[36]:
 
 
-def test_card_case_1_3(refs_to,current_node_caption,int_repr): # deve essere 1,1 per trasformare la clase in relazione
+def test_card_case_1_3(refs_to,current_node_caption,int_repr): # must be 1,1 to turn the class into a relationship
     current_node_data = find_node_by_caption(int_repr, current_node_caption)
     pos = find_position_by_id(int_repr["nodes"],current_node_data["id"])
     refs_to_1_referred_caption = list(refs_to[current_node_caption].keys())[0]
@@ -1326,7 +1326,7 @@ def transform_case_1_3(refs_to,current_node_caption,int_repr,idr): #cases 1_3, 3
     print('scnprops:',scnprops) if (verbose or detect) else None
     for j in range(len(scnprops)):
         print(current_node_data["properties"][scnprops[j]]) if (verbose or detect) else None
-#        if key_does_not_exist(int_repr["relationships"][0],'properties'): # non dovrebbe servire più
+#        if key_does_not_exist(int_repr["relationships"][0],'properties'): # should no longer be needed
 #            int_repr["relationships"][pos_rel]["properties"] = {}
         if ((scnprops[j]!=refs_to_1_referred_val) and (scnprops[j]!=refs_to_2_referred_val)):
             int_repr["relationships"][pos_rel]["properties"][scnprops[j]] = current_node_data["properties"][scnprops[j]]      
@@ -1336,7 +1336,7 @@ def transform_case_1_3(refs_to,current_node_caption,int_repr,idr): #cases 1_3, 3
     int_repr["relationships"][pos_rel]["target_minimum_cardinality"]=0
     int_repr["relationships"][pos_rel]["target_maximum_cardinality"]='N'
     int_repr["relationships"][pos_rel]['examples'] = current_node_data["examples"]
-    int_repr["relationships"][pos_rel]['ontologies'] = current_node_data["ontologies"] # DA COPIARE??????????
+    int_repr["relationships"][pos_rel]['ontologies'] = current_node_data["ontologies"] # TO BE COPIED??????????
     #int_repr["relationships"][pos2]["navigation"] = "directional"
     int_repr["relationships"][pos_rel]["navigation"] = "Directional"
     del int_repr["nodes"][pos_node]
@@ -1400,7 +1400,7 @@ def make_consistent_dict_card(input_dict_card):
     else:
         if ("minimum_cardinality" in input_dict_card):
             if("maximum_number_dimensions" in input_dict_card):
-                # caso sia min che max
+                # case with both min and max
                 val1 = input_dict_card["minimum_cardinality"]
                 val2 = input_dict_card["maximum_cardinality"]
                 if (isinstance(val2, int) and val2 > 0):
@@ -1430,7 +1430,7 @@ def make_consistent_dict_card(input_dict_card):
                     consistent_dict_card = {}
                     consistent_dict_card["ERROR"] = 'val2 <= 0 or not isinstance(val2, int)'
             else:
-                # caso solo min
+                # case with only min
                 val1 = input_dict_card["minimum_cardinality"]
                 if (isinstance(val1, int) and val1 >= 0):
                     if (val1 == 0):
@@ -1449,7 +1449,7 @@ def make_consistent_dict_card(input_dict_card):
                     consistent_dict_card = {}
                     consistent_dict_card["ERROR"] = '(val2 missing) val1 < 0 or not isinstance(val1, int)'
         else:
-            # caso no min (solo max)
+            # case without min (only max)
             val2 = input_dict_card["maximum_cardinality"]
             if (isinstance(val2, int) and val2 > 0):
                 if (input_dict_card["required"]):
@@ -1513,14 +1513,14 @@ def json_fix(json_object):
                         if json_object['classes'][cname]['attributes'][cattrname]['inlined']: # == True
 #                            if 'inlined_as_list' not in cattrfieldskeys:
 #                                json_object['classes'][cname]['attributes'][cattrname]['inlined_as_list'] = True
-#                            else: # presente ma potrebbe essere falso
+#                            else: # present but could be false
 #                                todo
                             # To force inlining as a list, set inlined_as_list to true
                             # To force inlining as a dictionary, set inlined_as_list to false
                             if json_object['classes'][cname]['attributes'][cattrname].get("multivalued"):
                                 json_object['classes'][cname]['attributes'][cattrname]['inlined_as_list'] = True
                     if not json_object['classes'][cname]['attributes'][cattrname].get("inlined"):
-                        # aggiungere id in classe riferita
+                        # add an id to the referred class
 #"properties": {
 #       "id": {
 #         "description": "",
@@ -1540,7 +1540,7 @@ def json_fix(json_object):
                                 print('refcattrfieldsvals:',refcattrfieldsvals) if verbose else None
                                 if (('identifier' in refcattrfieldsvals) or (has_anc_id2(refcname, json_object))):
                                 #if (('identifier' in refcattrfieldsvals) and (json_object['classes'][cname]['attributes'][cattrname].get('identifier'))):
-                                    # è presente come identifier: true (possibile?) deve essere trasformato
+                                    # present as identifier: true (possible?), must be transformed
                                     add_id = False
                                     #json_object['classes'][cname]['attributes'][cattrname].pop('array', None)
                                 #print(refcname,'-->',has_anc_id2(refcname, json_object))
@@ -1786,7 +1786,7 @@ def translate_linkml_oo(yaml_content: str, return_visual: bool = True) -> Dict[s
     #ontok, ontomis = collect_ontologies_from_yaml(current_case, ontodictk)
     ontok, ontomis, ontobyc = collect_ontologies_from_yaml2(current_case, ontodictk)
     exbyc = collect_examples_from_yaml(current_case)
-    #print("Trovate:", ontok," ---  Mancanti:", ontomis) 
+    #print("Found:", ontok," ---  Missing:", ontomis)
     #print('--- exbyc:', exbyc) 
     json_object["ontologies"] = make_ontologies_entry(ontok, ontologies_dict)
     json_object = json_fix(json_object)
@@ -1809,7 +1809,7 @@ def translate_linkml_oo(yaml_content: str, return_visual: bool = True) -> Dict[s
     refs_to_list = filter_dict_by_value_type(refs_to, 2) # items where nested values ARE lists
     uneraseble = set() # uneraseble.add('new_node')
     # ISA
-    isa_dict = get_isa3(int_repr)  # aggiornato: prima era get_isa2(int_repr)
+    isa_dict = get_isa3(int_repr)  # updated: it was get_isa2(int_repr)
     print('isa_dict:',isa_dict) if verbose else None
     if len(isa_dict):
         uneraseble = {x for s in isa_dict.values() for x in s} #set(isa_dict.values())
@@ -1820,7 +1820,7 @@ def translate_linkml_oo(yaml_content: str, return_visual: bool = True) -> Dict[s
         pp.pprint(int_repr) if verbose else None
     print('refs_to_no_list:',refs_to_no_list) if (verbose or detect) else None
     print('refs_to_list:',refs_to_list) if (verbose or detect) else None
-    if (refs_to == refs_to_no_list): # CASO NO MULTIPLI RIFERIMENTI
+    if (refs_to == refs_to_no_list): # CASE WITHOUT MULTIPLE REFERENCES
         print('No multiple values!') if (verbose or detect) else None
         refs_to_i= {}
         refs_to_i = get_refs_to_i(json_object)
@@ -1831,7 +1831,7 @@ def translate_linkml_oo(yaml_content: str, return_visual: bool = True) -> Dict[s
         attrs= {}
         attrs = get_not_ref_attr(json_object,refs_to.keys())
         warning = {}
-    else: # CASO MULTIPLI RIFERIMENTI
+    else: # CASE WITH MULTIPLE REFERENCES
         # refs_to: {'Class1': {'Class2': ['a', 'b', 'c']}}
         # refs_to_no_list: {}
         # refs_to_list: {'Class1': {'Class2': ['a', 'b', 'c']}}
@@ -1962,7 +1962,7 @@ def translate_linkml_oo(yaml_content: str, return_visual: bool = True) -> Dict[s
                     print('number_of_current_node_vals:',len(current_node_vals)) if verbose else None
                     if(current_node_caption in referred_by_i.keys()):
                         uneraseble.add(current_node_caption)    
-                    # test card se non passa aggiungi in uneraseble
+                    # test the cardinality; if it fails, add to uneraseble
                     if not test_card_case_1_3(refs_to,current_node_caption,int_repr):
                         uneraseble.add(current_node_caption) 
                     if(current_node_caption not in uneraseble):
@@ -1995,7 +1995,7 @@ def translate_linkml_oo(yaml_content: str, return_visual: bool = True) -> Dict[s
                                 del_ref(warning,current_node_caption)
                             print('actual refs_to:',refs_to) if (verbose or detect) else None
                             print('actual referred_by_i:',referred_by_i) if (verbose or detect) else None
-                    else: # il nodo non deve diventare una relazione
+                    else: # the node must not become a relationship
                         print('case 5_1_b') if (verbose or detect) else None
                         current_node_data = find_node_by_caption(int_repr, current_node_caption)
                         transform_result = transform_case_5_1(current_node_vals,current_node_data, int_repr,idr,False)
@@ -2108,7 +2108,7 @@ def translate_linkml_oo(yaml_content: str, return_visual: bool = True) -> Dict[s
                                     #print(len(referred_by_i[current_node_caption]))  
                                     if(current_node_caption not in group_keys_by_value_length(referred_by_i)[1]):
                                         uneraseble.add(current_node_caption)    
-                                    uneraseble.add(current_node_caption) # eliminiamo i casi 3_1 e 5_2 e li trattiamo sempre come ramo else
+                                    uneraseble.add(current_node_caption) # drop cases 3_1 and 5_2, and always handle them in the else branch
                                     if(current_node_caption not in uneraseble):
                                         if key_exists(refs_to_i,current_node_caption): # current_node inline refers to
                                             #check_size(refs_to_i[current_node_caption],current_node_caption) # should be inline refers to exactly one element
@@ -2169,7 +2169,7 @@ def translate_linkml_oo(yaml_content: str, return_visual: bool = True) -> Dict[s
     #pp.pprint(int_repr) if (verbose or detect) else None
     #save_file(current_case[:-5],int_repr)
     #save_file(str(current_case)[:-5], int_repr)
-    visual_repr = get_visualization(int_repr)  # chiama normalize
+    visual_repr = get_visualization(int_repr)  # call normalize
     print('--- visual_repr:') if (verbose or detect) else None
     #pp.pprint(visual_repr) if (verbose or detect) else None
     #save_file(current_case[:-5],visual_repr,"v")
