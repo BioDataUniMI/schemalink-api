@@ -820,7 +820,13 @@ def normalize_inlined_attributes(repr_dict):
             isinstance(attr_dict, dict)
             and attr_dict.get("range") in class_names
         )
-
+        
+    def is_not_c_range(attr_dict):
+        return (
+            isinstance(attr_dict, dict)
+            and attr_dict.get("range") not in class_names
+        )
+        
     def transform_attribute(attr_dict):
         required_value = attr_dict.get("required", False)
         attr_dict["requiredType"] = "required" if required_value else "optional"
@@ -870,6 +876,27 @@ def normalize_inlined_attributes(repr_dict):
         attr_dict.pop("minimum_cardinality", None)
         attr_dict.pop("maximum_cardinality", None)        
 
+    def transform_base_attribute(attr_dict):
+        #required_value = attr_dict.get("required", False)
+        #attr_dict["requiredType"] = "required" if required_value else "optional"
+
+        if attr_dict.get("multivalued") is True:
+            #attr_dict["collectionType"] = "list"
+            ec = attr_dict.get("exact_cardinality", False)
+            required_value = attr_dict.get("required", False)
+            attr_dict["requiredType"] = "required" if required_value else "optional"
+            if ((ec) and (ec > 0)):       
+                print(ec) if verbose else None
+                attr_dict["collectionType"] = "array"
+                attr_dict["minDimensions"] = ec
+                attr_dict["maxDimensions"] = ec
+            else:
+                attr_dict["collectionType"] = "list"
+                
+        attr_dict.pop("required", None)
+        attr_dict.pop("multivalued", None)
+        attr_dict.pop("exact_cardinality", None)
+    
     def visit(obj):
         if isinstance(obj, dict):
             # se questo dict è un attributo target, trasformalo
@@ -879,6 +906,9 @@ def normalize_inlined_attributes(repr_dict):
             if is_c_range(obj):
                 obj.pop("identifier", None)
 
+            if is_not_c_range(obj):
+                transform_base_attribute(obj)
+            
             # continua la visita ricorsiva
             for value in obj.values():
                 visit(value)
@@ -889,8 +919,6 @@ def normalize_inlined_attributes(repr_dict):
 
     visit(repr_dict)
     return repr_dict
-
-# In[28]:
 
 
 def save_file(file_name, repr, repr_type="i", subdir_name = None):
@@ -925,9 +953,6 @@ def get_visualization(repr):
     #return json.dumps(my_copy, indent=4)
     my_copy = normalize_inlined_attributes(my_copy)
     return my_copy
-
-
-# In[29]:
 
 
 def init_translation(json_object,obyc,ebyc):
@@ -1027,10 +1052,6 @@ def init_translation(json_object,obyc,ebyc):
         if ('mixins' in class_children):
             d_out["nodes"][i]["mixins"] = json_object["classes"][n[i]]["mixins"]
     return(d_out)
-
-
-# In[30]:
-
 
 def get_rel_card(array_dict):
     card = {}
@@ -1443,9 +1464,6 @@ def make_consistent_dict_card(input_dict_card):
     return consistent_dict_card
 
 
-# In[40]:
-
-
 def json_fix(json_object):
     # Helper to replace None with {}
     def replace_nulls(obj):
@@ -1457,6 +1475,7 @@ def json_fix(json_object):
             return {}
         else:
             return obj
+    #isa2 = get_isa2(json_object)
     # Fix missing name, title and description
     first_level_keys = list(json_object.keys())
     if 'name' not in first_level_keys:
@@ -1469,10 +1488,10 @@ def json_fix(json_object):
     json_object = replace_nulls(json_object)
     # fix range
     for cname in get_class_names(json_object):
-        #print(cname) if verbose else None
+        print('cname:',cname) if verbose else None
         if 'attributes' in json_object['classes'][cname]:
             for cattrname in get_class_attr_names(cname, json_object):
-                #print(cattrname) if verbose else None
+                print('cattrname:',cattrname) if verbose else None
                 cattrfieldskeys = get_class_attr_name_field_keys(cname, cattrname, json_object)
                 #cattrfieldsvals = get_class_attr_name_field_vals(cname, cattrname, json_object)
                 print('cattrfieldskeys:',cattrfieldskeys) if verbose else None
@@ -1480,8 +1499,10 @@ def json_fix(json_object):
                 if 'identifier' in cattrfieldskeys:
 #                    json_object['classes'][cname]['attributes'].pop('cattrname', None)
 #                    json_object['classes'][cname]['attributes'][cattrname] = set_node_id()
+                    if json_object['classes'][cname]['attributes'][cattrname].get('identifier', None):
+                        json_object['classes'][cname]['attributes'][cattrname]['requiredType'] = 'identifier'
                     json_object['classes'][cname]['attributes'][cattrname].pop('identifier', None)
-                    json_object['classes'][cname]['attributes'][cattrname]['requiredType'] = 'identifier'
+                    #json_object['classes'][cname]['attributes'][cattrname]['requiredType'] = 'identifier'
                 if 'range' not in cattrfieldskeys:
                     json_object['classes'][cname]['attributes'][cattrname]['range'] = 'string'
                 if ('range' in cattrfieldskeys and
@@ -1508,6 +1529,7 @@ def json_fix(json_object):
 #       }
 #     },                           
                         refcname = json_object['classes'][cname]['attributes'][cattrname]['range']
+                        print('refcname',refcname) if verbose else None
                         if 'attributes' in json_object['classes'][refcname]:
                             add_id = True
                             for refcattrname in get_class_attr_names(refcname, json_object):
@@ -1516,12 +1538,18 @@ def json_fix(json_object):
                                 refcattrfieldsvals = get_class_attr_name_field_vals(refcname, refcattrname, json_object)
                                 print('refcattrfieldskeys:',refcattrfieldskeys) if verbose else None
                                 print('refcattrfieldsvals:',refcattrfieldsvals) if verbose else None
-                                if 'identifier' in refcattrfieldsvals:
+                                if (('identifier' in refcattrfieldsvals) or (has_anc_id2(refcname, json_object))):
+                                #if (('identifier' in refcattrfieldsvals) and (json_object['classes'][cname]['attributes'][cattrname].get('identifier'))):
                                     # è presente come identifier: true (possibile?) deve essere trasformato
                                     add_id = False
                                     #json_object['classes'][cname]['attributes'][cattrname].pop('array', None)
+                                #print(refcname,'-->',has_anc_id2(refcname, json_object))
+                                #print('json_object',json_object)
+                                #if (has_anc_id2(refcname, json_object)):
+                                    #add_id = False
                             if add_id:
                                 json_object['classes'][refcname]['attributes']['id'] = set_node_id()
+                                print('id added') if verbose else None
                         else:
                             # no attributes level
                             json_object['classes'][refcname]['attributes'] = {}
@@ -1574,7 +1602,26 @@ def get_isa(i_repr):
             is_a[i_repr["nodes"][i]['caption']] = i_repr["nodes"][i]['is_a']
     return is_a
 
-def get_isa2(i_repr):
+def get_isa2(f_json):
+    is_a = {}
+    n = list(get_class_names(f_json))
+    for i in range(len(n)):
+        c= n[i]
+        print(i, n[i], f_json["classes"][c].keys()) if verbose else None
+        is_a_set = set()
+        if('is_a' in f_json["classes"][c].keys()):
+            #is_a[i_repr["nodes"][i]['caption']] = i_repr["nodes"][i]['is_a']
+            is_a_set.add(f_json["classes"][c]['is_a'])
+        if('mixins' in f_json["classes"][c].keys()):
+            mlist = f_json["classes"][c]['mixins']
+            print('mlist:',mlist) if verbose else None
+            for j in range(len(mlist)):
+                if(mlist[j] in n):
+                    is_a_set.add(mlist[j])
+        is_a[c] = is_a_set
+    return is_a
+
+def get_isa3(i_repr):
     is_a = {}
     n = list(get_node_captions(i_repr))
     for i in range(len(n)):
@@ -1591,8 +1638,97 @@ def get_isa2(i_repr):
                     is_a_set.add(mlist[j])
         is_a[i_repr["nodes"][i]['caption']] = is_a_set
     return is_a
-# In[42]:
 
+def get_node_props_by_caption(ndata,ncap):
+    nprop = {}
+    for node in ndata.get('nodes', []):
+        if (node.get('caption')==ncap):
+            nprop=node.get('properties')
+    return nprop
+
+def has_anc_id(class_n, isa_d, i_repr):
+    
+    def get_ancestors(g, c, v=None):
+        if v is None:
+            v = set()
+        if c in v:
+            return set()
+        v.add(c)
+        r = set(g.get(c, set()))
+        for k in g.get(c, set()):
+            r |= get_ancestors(g, k, v)
+        return r
+        
+    resp = False
+    if(isa_d.get(class_n, False)):
+        anc = get_ancestors(isa_d,class_n)
+        for a in anc:
+            print('- a:',a)
+            aprops=get_node_props_by_caption(irepr,a)
+            #print(a,aprops.keys(),aprops.values())
+            for ak in aprops.keys():
+                print('-- ak:',ak)
+                if(isinstance(aprops[ak],dict)):
+                    if(aprops[ak].get('requiredType', False)=='identifier'):
+                        resp = True
+                        break
+                if(resp):
+                    break
+            if(resp):
+                break
+    return resp
+def has_anc_id2(class_n, jobj):
+    
+    def get_ancestors(g, c, v=None):
+        if v is None:
+            v = set()
+        if c in v:
+            return set()
+        v.add(c)
+        r = set(g.get(c, set()))
+        for k in g.get(c, set()):
+            r |= get_ancestors(g, k, v)
+        return r
+
+    def get_refs_set(jo):
+        refs_set = set()
+        for cname in get_class_names(jo):
+            if 'attributes' in jo['classes'][cname]:
+                for cattrname in get_class_attr_names(cname, jo):
+                    cattrfieldskeys = get_class_attr_name_field_keys(cname, cattrname, jo)
+                    if ('range' in cattrfieldskeys and
+                            get_class_attr_name_field_val(cname, cattrname, 'range', jo) in get_class_names(jo)):
+                        if not jo['classes'][cname]['attributes'][cattrname].get("inlined"):
+                            refcname = jo['classes'][cname]['attributes'][cattrname]['range']
+                            print('refcname',refcname) if verbose else None
+                            refs_set.add(refcname)
+        return refs_set
+        
+    resp = False
+    isa_d=get_isa2(jobj)
+    refs_set=get_refs_set(jobj)
+    print('isa_d:',isa_d) if verbose else None
+    if(isa_d.get(class_n, False)):
+        anc = get_ancestors(isa_d,class_n)
+        print(anc) if verbose else None
+        for a in anc:
+            print('- a:',a) if verbose else None
+            if 'attributes' in jobj['classes'][a]:
+                aprops = get_class_attr_names(a, jobj)
+                print(a,aprops) if verbose else None
+                for pattrname in aprops:
+                    pattrfieldskeys = get_class_attr_name_field_keys(a, pattrname, jobj)
+                    print('pattrfieldskeys:',pattrfieldskeys) if verbose else None
+                    if ((('identifier' in pattrfieldskeys) and (jobj['classes'][a]['attributes'][pattrname].get('identifier'))) or
+                        (('requiredType' in pattrfieldskeys) and (jobj['classes'][a]['attributes'][pattrname].get('requiredType', False)=='identifier')) or
+                        (a in refs_set)):
+                        resp = True
+                        break
+                if(resp):
+                    break
+            if(resp):
+                break
+    return resp
 
 def transform_isa(i_repr,i_dict,cont_rel=0):
     isa_d = i_dict #get_isa(i_repr)
@@ -1608,7 +1744,6 @@ def transform_isa(i_repr,i_dict,cont_rel=0):
         if('is_a' in i_repr["nodes"][i].keys()):
             i_repr["nodes"][i].pop("is_a", None)
     return [i_repr,r_id]
-
 
 def transform_isa2(i_repr,i_dict,cont_rel=0):
     isa_d = i_dict #get_isa(i_repr)
@@ -1674,7 +1809,8 @@ def translate_linkml_oo(yaml_content: str, return_visual: bool = True) -> Dict[s
     refs_to_list = filter_dict_by_value_type(refs_to, 2) # items where nested values ARE lists
     uneraseble = set() # uneraseble.add('new_node')
     # ISA
-    isa_dict = get_isa2(int_repr)
+    isa_dict = get_isa3(int_repr)  # aggiornato: prima era get_isa2(int_repr)
+    print('isa_dict:',isa_dict) if verbose else None
     if len(isa_dict):
         uneraseble = {x for s in isa_dict.values() for x in s} #set(isa_dict.values())
         isa_tresult = transform_isa2(int_repr,isa_dict) #transform_isa(int_repr,isa_dict)
@@ -2030,12 +2166,12 @@ def translate_linkml_oo(yaml_content: str, return_visual: bool = True) -> Dict[s
     print('referred_by:',referred_by) if (verbose or detect) else None
     print('referred_by_i:',referred_by_i) if (verbose or detect) else None
     print('--- final int_repr:') if (verbose or detect) else None
-    print('final int_repr:', int_repr) if (verbose or detect) else None
+    #pp.pprint(int_repr) if (verbose or detect) else None
     #save_file(current_case[:-5],int_repr)
     #save_file(str(current_case)[:-5], int_repr)
-    visual_repr = get_visualization(int_repr)
+    visual_repr = get_visualization(int_repr)  # chiama normalize
     print('--- visual_repr:') if (verbose or detect) else None
-    pp.pprint(visual_repr) if (verbose or detect) else None
+    #pp.pprint(visual_repr) if (verbose or detect) else None
     #save_file(current_case[:-5],visual_repr,"v")
     #save_file(str(current_case)[:-5],visual_repr,"v")
     print('--- visual_repr:', visual_repr)

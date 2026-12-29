@@ -46,8 +46,10 @@ Web-based tool for drawing schemas.
 
 5. Open a new shell tab, and start the API:
     - cd schemalink-api
-    - cp .env.template .env
+    - cp -n .env.template .env
     - Open `.env` and fill in your values:
+        - `DATABASE_URL` — connection URL for your database
+        - `SECRET_KEY` — a private, randomly generated signing key
         - `OPENAI_API_KEY` — required for intelligent operations
         - `ADMIN_EMAIL` and `EMAIL_PASSWORD` — required for gmail-based functionalities (app password can be generated at: https://myaccount.google.com/apppasswords)
         - `SCHEMALINK_ENGINE_URL` — set to `http://localhost:15002/engine/api/v1/extract`
@@ -57,6 +59,8 @@ Web-based tool for drawing schemas.
     
 6. Open a new shell tab, and start the webapp:
     - cd schemalink-webapp
+    - cp -n apps/arrows-ts/.env.template apps/arrows-ts/.env
+    - Review the API endpoints in `apps/arrows-ts/.env` before starting. The template uses the hosted API.
     - npm install
     - npm audit fix
     - npx nx serve arrows-ts

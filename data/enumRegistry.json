@@ -219,5 +219,15 @@
     "permissible_values": [
       "Lower Risk"
     ]
+  },
+  "EvidenceEnum": {
+    "permissible_values": [
+      "a"
+    ]
+  },
+  "FDAtype": {
+    "permissible_values": [
+      "a"
+    ]
   }
 }

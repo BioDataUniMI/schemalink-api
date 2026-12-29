@@ -3,3 +3,6 @@ venv
 .DS_Store
 chroma_data/
 .env
+.env.*
+!.env.template
+!.env.example
