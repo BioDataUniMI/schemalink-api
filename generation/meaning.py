@@ -76,9 +76,10 @@ def ancestors(classes):
     return result
 
 
-def problem(entry, status, issue, reason, operations, related=()):
+def problem(entry, status, issue, reason, operations, related=(), values=()):
+    """The values are the ontologies, examples or attributes that it is about."""
     return {"kind": "class" if hasattr(entry, "name") else "relationship", "id": entry.id, "status": status, "issue": issue,
-            "reason": reason, "operation": operations[0], "operations": operations, "related": [item.id for item in related]}
+            "reason": reason, "operation": operations[0], "operations": operations, "related": [item.id for item in related], "values": list(values)}
 
 
 async def check_names(targets, provider):
@@ -180,9 +181,10 @@ async def check_details(classes, targets, provider):
         listed = ", ".join(values)
         if kind == "ontology":
             result.append(problem(item, "yellow", "unrelated_ontology", f"{listed} is about another field than {item.name}.",
-                                  ["FixClassOntology"]))
+                                  ["FixClassOntology"], values=values))
         else:
-            result.append(problem(item, "yellow", "wrong_example", f"{listed}: not an instance of {item.name}.", ["FixClassExample"]))
+            result.append(problem(item, "yellow", "wrong_example", f"{listed}: not an instance of {item.name}.", ["FixClassExample"],
+                                  values=values))
     if links:
         by_name = {item.name: item for item in classes}
 
@@ -203,7 +205,7 @@ async def check_details(classes, targets, provider):
             alike = any(set(words(value)) & set(words(other.name)) for value, other in attributes)
             result.append(problem(item, "yellow" if alike else "note", "hidden_relationship",
                                   f"{text}: a relationship would connect them.", ["FixInconsistencies", "SuggestRelationships"],
-                                  list({other.id: other for _, other in attributes}.values())))
+                                  list({other.id: other for _, other in attributes}.values()), [value for value, _ in attributes]))
     return result
 
 
