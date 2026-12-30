@@ -6,8 +6,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 import background
 from ontologies.ontologies import router as ontologies_router
-from routers import (auth, contributions, conversion, extractions, generation, memory, registries, statistics,
-                     subscriptions, users)
+from routers import (articles, auth, contributions, conversion, extractions, generation, memory, registries,
+                     statistics, subscriptions, users)
 
 
 @asynccontextmanager
@@ -31,5 +31,5 @@ app.add_middleware(
 
 app.include_router(ontologies_router, prefix="/api")
 for module in (auth, users, subscriptions, extractions, contributions, statistics, generation, conversion, registries,
-               memory):
+               memory, articles):
     app.include_router(module.router)

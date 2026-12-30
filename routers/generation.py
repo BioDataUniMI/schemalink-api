@@ -91,17 +91,26 @@ class SchemaRelation(BaseModel):
     object: str = Field(max_length=200)
 
 
+# Where the keywords are searched, as named to the model
+ARTICLE_SOURCES = {
+    "pubmed": "PubMed",
+    "crossref": "Crossref (articles of every discipline)",
+    "arxiv": "arXiv (preprints, mostly computer science, physics, mathematics and quantitative biology)",
+}
+
+
 class PubmedKeywordsRequest(BaseModel):
     """Summary of the schema on the canvas, not the full LinkML."""
     title: str = Field(default="", max_length=300)
     entities: List[SchemaEntity] = Field(min_length=1, max_length=100)
     relations: List[SchemaRelation] = Field(default=[], max_length=100)
     exclude: List[str] = Field(default=[], max_length=10)
+    source: Literal["pubmed", "crossref", "arxiv"] = "pubmed"
 
 
 @router.post("/api/{provider}/pubmed-keywords/")
 async def suggest_pubmed_keywords(provider: Provider, summary: PubmedKeywordsRequest):
-    """Three editable PubMed search terms for articles that can populate the schema."""
+    """Three editable search terms for articles that can populate the schema."""
     lines = [f"Title: {summary.title}"] if summary.title else []
     lines += ["Entities:", *(f"- {e.name}" + (f": {e.description}" if e.description else "") for e in summary.entities)]
     if summary.relations:
@@ -115,9 +124,10 @@ async def suggest_pubmed_keywords(provider: Provider, summary: PubmedKeywordsReq
             "temperature": 0,
             "messages": [
                 {"role": "system", "content": (
-                    "You help find PubMed abstracts from which instances of a knowledge graph schema can be extracted. "
+                    f"You help find abstracts on {ARTICLE_SOURCES[summary.source]} "
+                    "from which instances of a knowledge graph schema can be extracted. "
                     "Given a summary of the schema, propose exactly 3 different search keywords in English. "
-                    "They are combined with AND in a single PubMed query, so they must fit one realistic study topic "
+                    "They are combined with AND in a single query, so they must fit one realistic study topic "
                     "that involves the main entities and relations, and still match many abstracts. "
                     "Do not repeat generic class names such as gene, protein, disease, drug or patient: replace them "
                     "with a concrete, widely studied instance or subtopic. For example, for a schema where Chemical "
@@ -142,7 +152,7 @@ async def suggest_pubmed_keywords(provider: Provider, summary: PubmedKeywordsReq
     except OpenModelError as e:
         return JSONResponse(status_code=502, content={"error": str(e)})
     except (OpenAIError, ValueError, KeyError, TypeError, AttributeError) as e:
-        logging.warning("PubMed keywords not suggested: %r", e)
+        logging.warning("Article keywords not suggested: %r", e)
         return JSONResponse(status_code=502, content={"error": "The model did not return usable keywords."})
 
 

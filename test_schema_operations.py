@@ -955,6 +955,16 @@ class SchemaOperations(IsolatedAsyncioTestCase):
 
         self.assertEqual((await self.client.post("/api/open/pubmed-keywords/", json={"entities": []})).status_code, 422)
 
+    async def test_keywords_for_other_sources(self):
+        self.model.return_value = '{"keywords": ["a", "b", "c"]}'
+        body = {"entities": [{"name": "Policy"}]}
+        for source, name in (("pubmed", "PubMed"), ("crossref", "Crossref"), ("arxiv", "arXiv")):
+            response = await self.client.post("/api/open/pubmed-keywords/", json={**body, "source": source})
+            self.assertEqual(response.status_code, 200)
+            self.assertIn(name, self.model.call_args.args[0]["messages"][0]["content"])
+        response = await self.client.post("/api/open/pubmed-keywords/", json={**body, "source": "scholar"})
+        self.assertEqual(response.status_code, 422)
+
     async def test_retrieval_uses_the_provider_of_the_request(self):
         self.chroma.get_collection.return_value.query.return_value = {
             "ids": [["a"]], "metadatas": [[{"content": "EXAMPLE SCHEMA"}]]}
