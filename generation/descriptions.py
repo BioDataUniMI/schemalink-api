@@ -7,6 +7,8 @@ from openai import OpenAIError
 from llm_provider import OpenModelError, complete
 from ontologies import definitions as ontology_definitions
 
+from .schema_edits import relation_name
+
 
 def annotated_entities(classes, names):
     """What to look up in the ontologies for the entries that have any.
@@ -19,8 +21,7 @@ def annotated_entities(classes, names):
         if block.get("is_a") == "Triple":
             slots = block.get("slot_usage") or {}
             source = classes.get((slots.get("predicate") or {}).get("range")) or {}
-            pattern = ((source.get("attributes") or {}).get("id") or {}).get("pattern")
-            words, kind = ontology_definitions.to_words(pattern or ""), "property"
+            words, kind = ontology_definitions.to_words(relation_name(source) or ""), "property"
         ontologies = ontology_definitions.ontology_ids(source)
         if words and ontologies:
             entities[name] = {"words": words, "ontologies": ontologies, "kind": kind}

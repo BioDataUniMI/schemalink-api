@@ -17,6 +17,7 @@ logger = logging.getLogger("uvicorn.ontologies.definitions")
 SEARCH_URL = OLS4_BASE.replace("/ontologies", "/search")
 FIELDS = "iri,label,obo_id,short_form,description,exact_synonyms,ontology_name,is_defining_ontology"
 MAX_CANDIDATES = 8
+MAX_REQUESTS = 8  # at the same time
 # OLS sometimes stalls on a request that a second attempt serves at once.
 ATTEMPTS = (6, 12)  # seconds
 _cache: Dict[Any, Any] = {}
@@ -134,6 +135,26 @@ async def find_candidates(entities: Dict[str, Dict[str, Any]]) -> Dict[str, List
                     return [{**match, "exact": True}]
             return [c for c in found if c["definition"]]
         return await _gather({name: find(entity) for name, entity in entities.items()}, [])
+
+
+async def find_term_ids(relations: List[Dict[str, Any]]) -> List[str | None]:
+    """Identifier of the term with the name of each relation ({"name", "ontologies"}), such as RO:0003303.
+
+    None if its ontologies have no such term, or OLS does not answer."""
+    custom = {str(ontology.get("id", "")).lower() for ontology in load_custom_ontologies()}
+    limit = asyncio.Semaphore(MAX_REQUESTS)
+    async with httpx.AsyncClient() as client:
+        async def find(words, ontologies):
+            async with limit:
+                result = await _get(client, SEARCH_URL, q=words, ontology=",".join(ontologies), type="property",
+                                    queryFields="label,synonym", exact="true", rows=MAX_CANDIDATES, fieldList=FIELDS)
+            match = exact_match(words, list(ontologies), [to_candidate(term) for term in result["response"]["docs"]])
+            term = match["id"].replace("_", ":", 1) if match and ":" not in match["id"] else match and match["id"]
+            return term if term and re.fullmatch(r"[A-Za-z][\w.-]*:[\w.-]+", term) else None
+        keys = [(to_words(item["name"]), tuple(oid for oid in dict.fromkeys(map(str.lower, item["ontologies"])) if oid not in custom))
+                for item in relations]
+        found = await _gather({key: find(*key) for key in dict.fromkeys(keys) if all(key)}, None)
+    return [found.get(key) for key in keys]
 
 
 async def fetch_definitions(terms: Dict[str, Dict[str, Any]], entities: Dict[str, Dict[str, Any]]) -> Dict[str, str]:

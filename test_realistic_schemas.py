@@ -20,7 +20,7 @@ ROLES = ("subject", "object", "predicate")
 def relation(subject, name, obj, **more):
     key = subject + "".join(word.capitalize() for word in name.split()) + obj
     return {
-        key + "Predicate": {"is_a": "RelationshipType", "attributes": {"id": {"pattern": name}}},
+        key + "Predicate": {"is_a": "RelationshipType", "attributes": {"id": {"equals_string": name}}},
         key + "Relationship": {"is_a": "Triple", "description": f"{subject} {name} {obj}.", "slot_usage": {
             "subject": {"range": subject, "minimum_cardinality": 0}, "object": {"range": obj},
             "predicate": {"range": key + "Predicate"}, **more}},

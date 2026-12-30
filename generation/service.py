@@ -15,7 +15,7 @@ from .context import selection_context
 from .descriptions import describe_from_ontologies
 from .edit import Edit, GenerationError
 from .operations import OPERATIONS
-from .schema_edits import repair_changes
+from .schema_edits import repair_changes, update_predicates
 
 MAX_EXAMPLES = 3
 MAX_EXAMPLE = 6000  # characters
@@ -51,11 +51,12 @@ async def generate(body, provider):
     reply = clean_reply(await complete(params, provider=provider))
 
     if operation.handler is None:
-        check_schema(reply)
-        return reply
+        schema = check_schema(reply)
+        return dump(schema) if update_predicates(schema["classes"], {}) else reply
     original = deepcopy(edit.blocks)
     try:
         operation.handler(edit, reply)
+        update_predicates(edit.blocks, original)
         repair_changes(edit.blocks, original)
         return dump(edit.schema)
     except (yaml.YAMLError, ValueError, TypeError, KeyError, AttributeError, IndexError) as error:
@@ -95,6 +96,7 @@ def read_schema(edit):
         schema = None
     if not isinstance(schema, dict) or not isinstance(schema.get("classes"), dict):
         raise GenerationError(422, "Select a valid LinkML schema.")
+    update_predicates(schema["classes"], schema["classes"])
     edit.schema = schema
 
 
@@ -192,3 +194,4 @@ def check_schema(reply):
         schema = None
     if not isinstance(schema, dict) or not isinstance(schema.get("classes"), dict):
         raise GenerationError(502, "The model returned an invalid schema.")
+    return schema

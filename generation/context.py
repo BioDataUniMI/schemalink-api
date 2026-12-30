@@ -6,7 +6,8 @@ import re
 
 import yaml
 
-from .schema_edits import CORE_CLASSES, SCHEMA_GUIDELINES, class_ancestors, class_parents, entity_names, is_entity
+from .schema_edits import (CORE_CLASSES, SCHEMA_GUIDELINES, class_ancestors, class_parents, entity_names, is_entity,
+                           relation_name)
 
 MAX_COMPLETE = 36_000  # entries as YAML
 MAX_LINES = 20_000     # each list of entries that take one line
@@ -53,8 +54,7 @@ def relationship_line(classes, name, *, attributes=True):
     block = classes[name]
     subject, target = triple_ends(block)
     predicate = predicate_class(block)
-    pattern = (((classes.get(predicate) or {}).get("attributes") or {}).get("id") or {}).get("pattern")
-    return f"{subject} - {pattern or predicate} - {target}" + (attribute_list(block.get("slot_usage")) if attributes else "")
+    return f"{subject} - {relation_name(classes.get(predicate)) or predicate} - {target}" + (attribute_list(block.get("slot_usage")) if attributes else "")
 
 
 def details(classes, name):

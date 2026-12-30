@@ -171,6 +171,59 @@ class SchemaOperations(IsolatedAsyncioTestCase):
                     **self.classes[target][section], changed: {**attributes[changed], "description": "New."}}}
                 self.assertEqual(result, {**self.classes, target: expected})
 
+    async def test_names_of_relations_and_identifiers_of_their_terms(self):
+        predicate, relationship = "AuthorWritesBookPredicate", "AuthorWritesBookRelationship"
+
+        def identifier(result):
+            return result[predicate]["attributes"]["id"]
+
+        def named(**values):
+            self.classes[predicate]["attributes"] = {"id": values}
+            self.schema()
+        # Older schemas have the name in the pattern
+        named(pattern="writes")
+        result = await self.edit("FixRelationshipDescription", "Who wrote what.")
+        self.assertEqual(identifier(result), {"equals_string": "writes"})
+        self.assertIn("equals_string: writes", self.sent())
+        named(pattern="RO:0000001", equals_string="writes")
+        result = await self.edit("FixRelationshipDescription", "Who wrote what.")
+        self.assertEqual(identifier(result), {"pattern": "RO:0000001", "equals_string": "writes"})
+        self.assertIn("equals_string: writes", self.sent())
+        # A new name needs another term
+        self.assertEqual(identifier(await self.edit("FixRelationshipName", "authored")), {"equals_string": "authored"})
+        for new, expected in (({"equals_string": "authored"}, "authored"), ({"pattern": "authored"}, "authored"),
+                              ({"pattern": "RO:0000001", "equals_string": "authored"}, "authored")):
+            reply = {"classes": {predicate: {"is_a": "RelationshipType", "attributes": {"id": new}}}}
+            self.assertEqual(identifier(await self.edit("FixInconsistencies", yaml.safe_dump(reply))), {"equals_string": expected})
+        # Models invent identifiers
+        invented = {"pattern": "RO:1234567", "equals_string": "writes"}
+        reply = {"classes": {**self.classes, predicate: {"is_a": "RelationshipType", "attributes": {"id": invented}}}}
+        for operation in ("Generate", "FixInconsistencies"):
+            self.assertEqual(identifier(await self.edit(operation, yaml.safe_dump(reply))), {"equals_string": "writes"})
+        self.assertIn(relationship, result)
+
+    async def test_term_ids(self):
+        def term(label, identifier, **more):
+            return {"iri": "http://purl.obolibrary.org/obo/" + identifier, "short_form": identifier, "label": label, "ontology_name": "ro", **more}
+        asked = []
+
+        async def get(client, url, **params):
+            asked.append((params["q"], params["ontology"], params["type"]))
+            if params["q"] == "breaks":
+                raise httpx.ConnectError("Down")
+            return {"response": {"docs": [term("causes condition", "RO_0003303"), term("part of", "BFO_0000050", exact_synonyms=["part_of"]),
+                                          term("odd", "http://x.org/odd")]}}
+        with patch.object(ontology_definitions, "_get", get):
+            response = await self.client.post("/api/ontologies/term_ids", json={"relations": [
+                {"name": name, "ontologies": ontologies} for name, ontologies in (
+                    ("causes condition", ["RO"]), ("Causes_Condition", ["ro"]), ("part of", ["ro"]), ("causes", ["ro"]),
+                    ("causes condition", []), ("breaks", ["ro"]), ("odd", ["ro"]), ("", ["ro"]))]})
+        self.assertEqual(response.json(), ["RO:0003303", "RO:0003303", "BFO:0000050", None, None, None, None, None])
+        self.assertEqual(len(asked), 5)
+        self.assertEqual(asked[0], ("causes condition", "ro", "property"))
+        response = await self.client.post("/api/ontologies/term_ids", json={"relations": [{"name": "x" * 201, "ontologies": []}]})
+        self.assertEqual(response.status_code, 422)
+
     async def test_name_collision(self):
         self.assertEqual(await self.edit("FixClassName", "Book"), self.classes)
 
@@ -202,7 +255,7 @@ class SchemaOperations(IsolatedAsyncioTestCase):
             for block in (None, {}, {"is_a": "NamedEntity", "description": "A publisher."}):
                 with self.subTest(operation=op, block=block):
                     reply = {
-                        "WorksForPredicate": {"is_a": "RelationshipType", "attributes": {"id": {"pattern": "works for"}}},
+                        "WorksForPredicate": {"is_a": "RelationshipType", "attributes": {"id": {"equals_string": "works for"}}},
                         "WorksForRelationship": {"is_a": "Triple", "slot_usage": {
                             "subject": {"range": "Author"}, "object": {"range": "Publisher"},
                             "predicate": {"range": "WorksForPredicate"},
@@ -215,7 +268,7 @@ class SchemaOperations(IsolatedAsyncioTestCase):
 
     def suggestion(self, subject, obj, name, key):
         return {
-            key + "Predicate": {"is_a": "RelationshipType", "attributes": {"id": {"pattern": name}}},
+            key + "Predicate": {"is_a": "RelationshipType", "attributes": {"id": {"equals_string": name}}},
             key + "Relationship": {"is_a": "Triple", "description": "A link.", "slot_usage": {
                 "subject": {"range": subject}, "object": {"range": obj},
                 "predicate": {"range": key + "Predicate"},
@@ -248,7 +301,7 @@ class SchemaOperations(IsolatedAsyncioTestCase):
             self.assertEqual(result, {**self.classes, **valid})
 
     async def test_suggestion_repeating_existing_relationship(self):
-        self.classes["AuthorWritesBookPredicate"]["attributes"] = {"id": {"pattern": "writes"}}
+        self.classes["AuthorWritesBookPredicate"]["attributes"] = {"id": {"equals_string": "writes"}}
         self.request.update(
             full_schema=yaml.safe_dump({"classes": self.classes}),
             classes_names=[{"caption": "Author"}, {"caption": "Book"}],
@@ -395,7 +448,7 @@ class SchemaOperations(IsolatedAsyncioTestCase):
     def annotate(self, **annotators):
         for name, value in annotators.items():
             self.classes[name] = {**self.classes[name], "annotations": {"annotators": value}}
-        self.classes["AuthorWritesBookPredicate"]["attributes"] = {"id": {"pattern": "writes"}}
+        self.classes["AuthorWritesBookPredicate"]["attributes"] = {"id": {"equals_string": "writes"}}
         self.request["full_schema"] = yaml.safe_dump({"classes": self.classes})
 
     async def test_descriptions_from_ontologies(self):
@@ -494,7 +547,7 @@ class SchemaOperations(IsolatedAsyncioTestCase):
         self.assertEqual(result["Author"]["annotations"]["annotators"], "sqlite:obo:ncit, sqlite:obo:hp")
 
     async def test_what_is_removed_does_not_come_back(self):
-        self.classes["AuthorWritesBookPredicate"]["attributes"] = {"id": {"pattern": "writes"}}
+        self.classes["AuthorWritesBookPredicate"]["attributes"] = {"id": {"equals_string": "writes"}}
         self.schema()
         names = ["AuthorWritesBookRelationship", "AuthorWritesBookPredicate"]
         same = {name: self.classes[name] for name in names}
@@ -509,7 +562,7 @@ class SchemaOperations(IsolatedAsyncioTestCase):
         self.assertIn(names[1], result)
 
     async def test_covering_questions_only_adds(self):
-        self.classes["AuthorWritesBookPredicate"]["attributes"] = {"id": {"pattern": "writes"}}
+        self.classes["AuthorWritesBookPredicate"]["attributes"] = {"id": {"equals_string": "writes"}}
         self.schema()
 
         def fields(attributes):
@@ -534,7 +587,7 @@ class SchemaOperations(IsolatedAsyncioTestCase):
                                 "attributes": {"city": {"range": "string", "description": ""}}},
             "Company": {"is_a": "NamedEntity", "description": "Company.", "attributes": {}},
             "PublishingHousePublishesBookPredicate": {
-                "is_a": "RelationshipType", "attributes": {"id": {"pattern": "publishes"}}},
+                "is_a": "RelationshipType", "attributes": {"id": {"equals_string": "publishes"}}},
             "PublishingHousePublishesBookRelationship": {"is_a": "Triple", "description": "", "slot_usage": {
                 "subject": {"range": "PublishingHouse"}, "object": {"range": "Book"},
                 "predicate": {"range": "PublishingHousePublishesBookPredicate"},
@@ -542,7 +595,7 @@ class SchemaOperations(IsolatedAsyncioTestCase):
         await self.edit("CoverQuestions", "{}", 502)
 
     async def test_merging_moves_attributes_and_relationships(self):
-        self.classes["AuthorWritesBookPredicate"]["attributes"] = {"id": {"pattern": "writes"}}
+        self.classes["AuthorWritesBookPredicate"]["attributes"] = {"id": {"equals_string": "writes"}}
         self.schema(
             Writer={"attributes": {"name": {"range": "integer"}, "born": {"range": "date"}}, "id_prefixes": ["BO"]},
             Novelist={"is_a": "Writer", "attributes": {"idol": {"range": "Writer"}}},
@@ -588,7 +641,7 @@ class SchemaOperations(IsolatedAsyncioTestCase):
             await self.edit("SpecializeClassOntology", "", 422)
 
     async def test_check_questions(self):
-        self.classes["AuthorWritesBookPredicate"]["attributes"] = {"id": {"pattern": "writes"}}
+        self.classes["AuthorWritesBookPredicate"]["attributes"] = {"id": {"equals_string": "writes"}}
         self.schema()
         body = {"full_schema": self.request["full_schema"], "questions": [" Who wrote a book? ", "Who printed it?", "Why?"]}
 

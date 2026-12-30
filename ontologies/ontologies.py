@@ -1,15 +1,16 @@
 from __future__ import annotations
 
-from typing import List, Dict, Any, Optional
+from typing import Annotated, List, Dict, Any, Optional
 import logging
 import random
 import asyncio
 from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from . import cache
+from . import definitions
 from . import service
 
 # Create named logger for better integration with FastAPI
@@ -87,6 +88,21 @@ async def by_ids(
                 
                 result.append(ontology)
         return result
+
+
+class Relation(BaseModel):
+    name: str = Field(max_length=200)
+    ontologies: List[Annotated[str, Field(max_length=50)]] = Field(max_length=20)
+
+
+class RelationsBody(BaseModel):
+    relations: List[Relation] = Field(max_length=500)
+
+
+@router.post("/term_ids", response_model=List[Optional[str]])
+async def term_ids(body: RelationsBody) -> List[Optional[str]]:
+    """The identifier of the ontology term that each relation is named after, or null."""
+    return await definitions.find_term_ids([relation.model_dump() for relation in body.relations])
 
 
 @router.post("/refresh", response_model=Dict[str, Any])

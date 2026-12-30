@@ -11,7 +11,7 @@ import yaml
 
 from .schema_edits import (CORE_CLASSES, SCHEMA_GUIDELINES, add_associations, add_entries, apply_changes, apply_guidelines,
                            block_ontologies, class_ancestors, extract_superclass, is_entity, merge_classes,
-                           new_links_between, rename_schema_class, same_names, set_block_ontologies, update_cardinalities)
+                           new_links_between, relation_name, rename_schema_class, same_names, set_block_ontologies, update_cardinalities)
 
 ROLES = ("subject", "object", "predicate")
 MAX_SCHEMA_NAME_LENGTH = 80
@@ -231,7 +231,10 @@ def rename_class(edit, reply):
 
 
 def set_predicate_name(block, name):
-    block.setdefault("attributes", {}).setdefault("id", {})["pattern"] = name
+    attributes = block.get("attributes") or {}
+    block["attributes"] = {**attributes, "id": {**(attributes.get("id") or {}), "equals_string": name}}
+    if relation_name(block) != name:
+        del block["attributes"]["id"]["pattern"]
 
 
 def rename_relationship(edit, reply):

@@ -43,7 +43,7 @@ CONTEXT_IN_JSON = " Use CONTEXT to improve the output."
 # The selection may have no relationship to imitate, so the format is always stated.
 FORMAT = ("Each relationship consists of two classes, both to output when it is new: one with is_a: Triple, whose "
           "slot_usage gives the range of subject, object and predicate, and one with is_a: RelationshipType, whose "
-          "attributes.id.pattern names the relation in plain words. Any other class has is_a: NamedEntity or the name of "
+          "attributes.id.equals_string names the relation in plain words. Any other class has is_a: NamedEntity or the name of "
           "its parent. For example, the class Author and the relationship Author writes Book are:\n"
           "classes:\n"
           "  Author:\n"
@@ -61,7 +61,7 @@ FORMAT = ("Each relationship consists of two classes, both to output when it is 
           "  AuthorWritesBookPredicate:\n"
           "    is_a: RelationshipType\n"
           "    attributes:\n"
-          "      id: {pattern: writes}\n")
+          "      id: {equals_string: writes}\n")
 
 CLASS_FORMAT = ("Any class has is_a: NamedEntity or the name of its parent. For example:\n"
                 "classes:\n"
@@ -86,8 +86,8 @@ NEW_ENTRIES = (" The user's current schema defines the domain. CONTEXT is for sy
                "The classes and relationships that the request shows already exist: what you add must differ from all of "
                "them, in name and in meaning. ")
 NEW_TRIPLES = NEW_ENTRIES + ("For any new triple provide its subject and object classes, including definitions "
-                             "for new entities, and a predicate with attributes.id.pattern naming the relation.")
-NEW_LINKS = NEW_ENTRIES + ("For any new triple provide a predicate with attributes.id.pattern naming the relation. "
+                             "for new entities, and a predicate with attributes.id.equals_string naming the relation.")
+NEW_LINKS = NEW_ENTRIES + ("For any new triple provide a predicate with attributes.id.equals_string naming the relation. "
                            "Do not define new entities.")
 
 
@@ -263,6 +263,7 @@ OPERATIONS = {
         CHANGES + "Carry out the request of the user, changing only what it asks for. Output four keys. "
         "classes: every class to change or add, complete with all its attributes, annotations and slots. "
         "rename: old name: new name, for classes to rename. remove: list of the classes to remove. "
+        "To rename a relation do not use rename: output its is_a: RelationshipType class with the new equals_string. "
         "schema: title, description, general_entity_annotation_rules or general_relation_annotation_rules of the whole "
         "schema, if the request changes them. Leave a key empty if it does not apply. "
         "Do not copy examples from CONTEXT. If no change is warranted leave all of them empty.",
@@ -272,6 +273,7 @@ OPERATIONS = {
         CHANGES + "Correct only the listed problems, with the smallest change that solves each one. Output three keys. "
         "classes: every class to change or add, complete with all its attributes, annotations and slots. "
         "rename: old name: new name, for classes to rename. remove: list of the classes to remove. "
+        "To rename a relation do not use rename: output its is_a: RelationshipType class with the new equals_string. "
         "Leave a key empty if it does not apply. Never remove or merge something that no problem mentions.",
         h.fix_problems, context=changes_context),
     "CoverQuestions": Operation(

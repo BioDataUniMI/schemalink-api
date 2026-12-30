@@ -5,6 +5,7 @@ import re
 
 CORE_CLASSES = {"NamedEntity", "Triple", "RelationshipType", "CompoundExpression",
                 "TextWithEntity", "TextWithTriples", "Edge"}
+TERM_ID = re.compile(r"[A-Za-z][\w.-]*:[\w.-]+")  # RO:0003303
 
 
 def rename_schema_class(classes, old, new):
@@ -85,6 +86,46 @@ def add_associations(classes, proposed, *, associated_with=None):
             classes[name].pop("attributes", None)
 
 
+def relation_name(definition):
+    """The name of the relation that a predicate class stands for, or None.
+
+    It is attributes.id.equals_string, next to the identifier of the ontology term in attributes.id.pattern.
+    Older schemas, and the examples given to the models, have the name in the pattern."""
+    attributes = definition.get("attributes") if isinstance(definition, dict) else None
+    identifier = attributes.get("id") if isinstance(attributes, dict) else None
+    if not isinstance(identifier, dict):
+        return None
+    name, pattern = identifier.get("equals_string"), identifier.get("pattern")
+    if isinstance(pattern, str) and pattern.strip() and not (name and TERM_ID.fullmatch(pattern.strip())):
+        name = pattern
+    return name if isinstance(name, str) and name.strip() else None
+
+
+def update_predicates(classes, original):
+    """Write every relation name in equals_string, and keep only the term identifiers that the original schema
+    gives to the same name: models invent them, and a new name needs another one. Return whether anything changed."""
+    def identifier(block):
+        return (block.get("attributes") or {}).get("id") or {}
+
+    def is_predicate(block):
+        return isinstance(block, dict) and block.get("is_a") == "RelationshipType" and relation_name(block)
+    known = {(relation_name(block), identifier(block).get("pattern")) for block in original.values() if is_predicate(block)}
+    changed = False
+    for block in classes.values():
+        if not is_predicate(block):
+            continue
+        old, name = identifier(block), relation_name(block)
+        new = {key: value for key, value in old.items() if key not in ("pattern", "equals_string")}
+        pattern = old.get("pattern")
+        if pattern != name and (name, pattern) in known and TERM_ID.fullmatch(str(pattern)):
+            new["pattern"] = pattern
+        new["equals_string"] = name
+        if new != old:
+            block["attributes"] = {**block["attributes"], "id": new}
+            changed = True
+    return changed
+
+
 def link_key(triple, definitions):
     """What a triple states: (subject, object, relation name). None if it is incomplete or has no name."""
     slots = triple.get("slot_usage") or triple.get("attributes") or {}
@@ -94,11 +135,8 @@ def link_key(triple, definitions):
     ]
     if not all(isinstance(key, str) for key in (subject, obj, predicate)):
         return None
-    definition = definitions.get(predicate)
-    attributes = definition.get("attributes") if isinstance(definition, dict) else None
-    identifier = attributes.get("id") if isinstance(attributes, dict) else None
-    name = identifier.get("pattern") if isinstance(identifier, dict) else None
-    if not isinstance(name, str) or not name.strip():
+    name = relation_name(definitions.get(predicate))
+    if name is None:
         return None
     return subject, obj, re.sub(r"[\W_]+", " ", name).strip().lower()
 
@@ -447,7 +485,7 @@ def add_entries(classes, proposal):
         name = subject + pascal_case(predicate) + obj
         if name + "Relationship" in classes or name + "Predicate" in classes:
             continue
-        classes[name + "Predicate"] = {"is_a": "RelationshipType", "attributes": {"id": {"pattern": predicate}}}
+        classes[name + "Predicate"] = {"is_a": "RelationshipType", "attributes": {"id": {"equals_string": predicate}}}
         slots = {"subject": {"range": subject}, "object": {"range": obj}, "predicate": {"range": name + "Predicate"}}
         classes[name + "Relationship"] = {
             "is_a": "Triple", "description": item["description"].strip(),
