@@ -153,6 +153,24 @@ class SchemaOperations(IsolatedAsyncioTestCase):
         result = await self.edit("AddAttributesDescription", "Author:\n  attributes:\n    name:\n      description: Full name")
         self.assertEqual(result["Author"]["attributes"]["name"]["description"], "Full name")
 
+    async def test_attribute_descriptions_are_added_or_corrected(self):
+        relationship = "AuthorWritesBookRelationship"
+        attributes = {"year": {"range": "integer", "description": "Old."}, "place": {"range": "string"}}
+        self.classes["Author"]["attributes"] = dict(attributes)
+        self.classes[relationship]["slot_usage"].update(attributes)
+        self.request["full_schema"] = yaml.safe_dump({"title": "Library", "classes": self.classes})
+        proposed = {name: {"range": "boolean", "description": "New."} for name in ("year", "place", "invented", "subject")}
+        for operation, target, section, changed in (
+                ("AddAttributesDescription", "Author", "attributes", "place"),
+                ("FixClassAttributesDescription", "Author", "attributes", "year"),
+                ("AddRelationshipAttributesDescription", relationship, "slot_usage", "place"),
+                ("FixRelationshipAttributesDescription", relationship, "slot_usage", "year")):
+            with self.subTest(operation):
+                result = await self.edit(operation, yaml.safe_dump({target: {"description": "Other.", section: proposed}}))
+                expected = {**self.classes[target], section: {
+                    **self.classes[target][section], changed: {**attributes[changed], "description": "New."}}}
+                self.assertEqual(result, {**self.classes, target: expected})
+
     async def test_name_collision(self):
         self.assertEqual(await self.edit("FixClassName", "Book"), self.classes)
 
@@ -470,6 +488,26 @@ class SchemaOperations(IsolatedAsyncioTestCase):
         self.assertEqual(set(result), {"Book", "Draft", "Sketch"})
         await self.edit("FixInconsistencies", "Nothing to do.", 502)
 
+    async def test_short_names_of_ontologies_are_completed(self):
+        result = await self.edit("AnnotateSubschemaOntology", json.dumps({"pairs": [
+            {"class_or_relationship_name": "Author", "ontologies": "NCIT, sqlite:obo:ncit, sqlite:obo:hp"}]}))
+        self.assertEqual(result["Author"]["annotations"]["annotators"], "sqlite:obo:ncit, sqlite:obo:hp")
+
+    async def test_what_is_removed_does_not_come_back(self):
+        self.classes["AuthorWritesBookPredicate"]["attributes"] = {"id": {"pattern": "writes"}}
+        self.schema()
+        names = ["AuthorWritesBookRelationship", "AuthorWritesBookPredicate"]
+        same = {name: self.classes[name] for name in names}
+        for operation in ("OpenGPTDialog", "FixInconsistencies"):
+            result = await self.edit(operation, yaml.safe_dump({"remove": names, "classes": same}))
+            self.assertEqual(set(result), {"Author", "Book"})
+        # The same name for the opposite direction
+        turned = {**same, names[0]: {"is_a": "Triple", "slot_usage": {
+            "subject": {"range": "Book"}, "object": {"range": "Author"}, "predicate": {"range": names[1]}}}}
+        result = await self.edit("OpenGPTDialog", yaml.safe_dump({"remove": names, "classes": turned}))
+        self.assertEqual(result[names[0]]["slot_usage"]["subject"], {"range": "Book"})
+        self.assertIn(names[1], result)
+
     async def test_covering_questions_only_adds(self):
         self.classes["AuthorWritesBookPredicate"]["attributes"] = {"id": {"pattern": "writes"}}
         self.schema()
@@ -585,27 +623,37 @@ class SchemaOperations(IsolatedAsyncioTestCase):
                             {"id": "b", "name": "Book"}, {"id": "c", "name": "Stuff", "parents": ["Book"]}],
                 "relationships": [{"id": "r", "subject": "Book", "predicate": "writes", "object": "Author"}]}
 
-        unclear = "no"
+        unclear, true = "no", ["some Author writes some Book"]
 
         def reply(**issues):
             self.model.side_effect = [
                 json.dumps({key: {"check": "Because.", "issue": issue} for key, issue in issues.items()}),
-                json.dumps({"C2": {"clear": unclear}})]
+                *([json.dumps({"C2": {"clear": unclear}})] if issues.get("C2") == "unclear_name" else []),
+                json.dumps({"R1": {text: "yes" if text in true else "no" for text in (
+                    "some Book writes some Author", "some Author writes some Book")}})]
             return self.client.post("/api/open/monitor/", json=body)
         response = await reply(C1="none", C2="unclear_name", R1="wrong_direction")
         self.assertEqual(response.json()["problems"], [
             {"kind": "class", "id": "c", "status": "yellow", "issue": "unclear_name", "reason": "Because.",
              "operation": "FixClassName"},
-            {"kind": "relationship", "id": "r", "status": "red", "issue": "wrong_direction", "reason": "Because.",
+            {"kind": "relationship", "id": "r", "status": "red", "issue": "wrong_direction",
+             "reason": "It is rather Author that writes Book.",
              "operation": "FixInconsistencies"}])
         self.assertEqual(self.model.call_args.kwargs, {"provider": "open", "fast": True})
-        self.assertIn('"Stuff" is a clear name for a class', self.sent())
+        self.assertIn('"Stuff" is a clear name for a class', self.model.call_args_list[1].args[0]["messages"][1]["content"])
         prompt = self.model.call_args_list[0].args[0]["messages"][1]["content"]
         self.assertIn("only:\n- Book\n", prompt)
         self.assertIn("C1. Author [born: date]\nC2. Stuff, a kind of Book\nR1. Book - writes - Author", prompt)
         unclear = "yes"
         self.assertEqual((await reply(C1="none", C2="unclear_name", R1="none")).json(), {"problems": []})
         self.assertEqual((await reply(C1="none")).status_code, 502)
+        # Without a description, it cannot be wrong
+        self.assertEqual((await reply(C1="wrong_description", C2="none", R1="wrong_description")).json(), {"problems": []})
+        # What a relationship states is asked again, in both directions
+        for true, issues in (([], ["implausible"]), (["some Book writes some Author"], [])):
+            for first in ("wrong_direction", "implausible"):
+                problems = (await reply(C1="none", C2="none", R1=first)).json()["problems"]
+                self.assertEqual([item["issue"] for item in problems], issues)
 
         self.model.reset_mock()
         for policy, reason in (("silver", "The schema monitor is available from the Gold plan."),
@@ -635,6 +683,11 @@ class SchemaOperations(IsolatedAsyncioTestCase):
         self.model.assert_called_once()
         self.assertNotIn("Todo", self.model.call_args.args[0]["messages"][1]["content"])
 
+        self.model.return_value = json.dumps({"name": {"comparison": "It names nothing.", "answer": "empty"}})
+        response = await self.client.post("/api/open/monitor/", json={**body, "schema_texts": {"name": "Test"}, "schema_targets": ["name"]})
+        self.assertEqual([(item["id"], item["issue"], item["operation"]) for item in response.json()["problems"]],
+                         [("name", "unclear_name", "SuggestSchemaName")])
+
         self.model.reset_mock()
         response = await self.client.post("/api/open/monitor/", json={**body, "schema_texts": {"description": " "}})
         self.assertEqual(response.json(), {"problems": []})
@@ -647,8 +700,19 @@ class SchemaOperations(IsolatedAsyncioTestCase):
                          {"title": "Library", "description": "Authors and their books.", "classes": self.classes})
         self.assertIn("- Author - AuthorWritesBookPredicate - Book", self.model.call_args.args[0]["messages"][1]["content"])
 
+    async def test_schema_name(self):
+        request = {**self.request, "operation": "SuggestSchemaName"}
+        self.model.return_value = '"Books and\n their authors."'
+        response = await self.client.post("/api/open/generate/", json=request)
+        self.assertEqual(yaml.safe_load(response.text), {"title": "Books and their authors", "classes": self.classes})
+        prompt = self.model.call_args.args[0]["messages"][1]["content"]
+        self.assertIn("- Author - AuthorWritesBookPredicate - Book", prompt)
+        self.assertNotIn("Library", prompt)
+        self.model.return_value = "A long explanation. " * 9
+        self.assertNotEqual((await self.client.post("/api/open/generate/", json=request)).status_code, 200)
+
     def test_monitor_proposes_known_operations(self):
-        for answers in (monitor.DESCRIPTION_ANSWERS, monitor.GUIDELINES_ANSWERS):
+        for answers in (monitor.NAME_ANSWERS, monitor.DESCRIPTION_ANSWERS, monitor.GUIDELINES_ANSWERS):
             for _, problem in answers.values():
                 if problem:
                     self.assertIn(problem[1], ("yellow", "red"))

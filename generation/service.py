@@ -3,6 +3,7 @@ import inspect
 import json
 import logging
 import re
+from copy import deepcopy
 from textwrap import dedent
 
 import chromadb
@@ -14,6 +15,7 @@ from .context import selection_context
 from .descriptions import describe_from_ontologies
 from .edit import Edit, GenerationError
 from .operations import OPERATIONS
+from .schema_edits import repair_changes
 
 MAX_EXAMPLES = 3
 MAX_EXAMPLE = 6000  # characters
@@ -51,8 +53,10 @@ async def generate(body, provider):
     if operation.handler is None:
         check_schema(reply)
         return reply
+    original = deepcopy(edit.blocks)
     try:
         operation.handler(edit, reply)
+        repair_changes(edit.blocks, original)
         return dump(edit.schema)
     except (yaml.YAMLError, ValueError, TypeError, KeyError, AttributeError, IndexError) as error:
         raise GenerationError(

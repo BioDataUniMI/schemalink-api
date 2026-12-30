@@ -14,6 +14,7 @@ from .schema_edits import (CORE_CLASSES, SCHEMA_GUIDELINES, add_associations, ad
                            new_links_between, rename_schema_class, same_names, set_block_ontologies, update_cardinalities)
 
 ROLES = ("subject", "object", "predicate")
+MAX_SCHEMA_NAME_LENGTH = 80
 MAX_NAME_LENGTH = 50
 
 # What a handler works on: (first selected entry, section that holds its attributes)
@@ -154,38 +155,20 @@ def add_attributes(kind):
     return handler
 
 
-def combine_descriptions(old, new):
-    """Add the new text to the old one, unless they say the same."""
-    if not old or not new:
-        return old or new
-    if Levenshtein.ratio(old, new) > 0.75:
-        return old
-    start, rest = old.rstrip(".,;:!?"), new.lstrip(" ,.;:!?")
-    if rest.lower().startswith(start.lower()):
-        return rest
-    return (start + (", " if old[-1] in ".,;:!?" else " ") + rest).strip()
-
-
-def describe_attributes(kind):
+def write_attribute_descriptions(kind, *, existing):
+    """Rewrite the descriptions that exist or, without existing, write those that are missing. Nothing else changes."""
     select, section = kind
 
     def handler(edit, reply):
         target = select(edit)
-        old, new = edit.blocks[target] or {}, proposed_blocks(reply).get(target, {}) or {}
-        own, proposed = old.get(section, {}) or {}, new.get(section, {}) or {}
-        is_relationship = kind is RELATIONSHIP
-        attributes = {role: own.get(role) for role in ROLES} if is_relationship else {}
-        for name in sorted((own.keys() | proposed.keys()) - attributes.keys()):
-            before, after = own.get(name, {}) or {}, proposed.get(name, {}) or {}
-            merged = dict(before)
-            if not is_relationship:
-                merged.update({key: value for key, value in after.items() if key != "description"})
-            description = combine_descriptions(
-                (before.get("description") or "").strip(), (after.get("description") or "").strip())
-            if description:
-                merged["description"] = description
-            attributes[name] = merged
-        edit.blocks[target] = {**old, **new, section: attributes}
+        own = edit.blocks[target].get(section) or {}
+        proposed = (proposed_blocks(reply).get(target) or {}).get(section) or {}
+        for name, definition in proposed.items():
+            if name not in own or (kind is RELATIONSHIP and name in ROLES):
+                continue
+            text = ((definition or {}).get("description") or "").strip()
+            if text and bool(((own[name] or {}).get("description") or "").strip()) == existing:
+                own[name] = {**(own[name] or {}), "description": text}
     return handler
 
 
@@ -214,16 +197,6 @@ def rename_attributes(kind):
     return handler
 
 
-def rewrite_attribute_descriptions(edit, reply):
-    target = edit.classes[0]
-    own = edit.blocks[target].get("attributes", {})
-    for name, definition in proposed_blocks(reply).get(target, {}).get("attributes", {}).items():
-        text = definition.get("description", "").strip()
-        if name in own:
-            own[name]["description"] = text
-    edit.blocks[target]["attributes"] = own
-
-
 def retype_attributes(kind):
     select, section = kind
 
@@ -243,6 +216,13 @@ def retype_attributes(kind):
 
 def set_schema_description(edit, reply):
     edit.schema["description"] = " ".join(reply.split())
+
+
+def set_schema_name(edit, reply):
+    name = " ".join(reply.split()).strip(" \"'`*.")
+    if not name or len(name) > MAX_SCHEMA_NAME_LENGTH:
+        raise ValueError("Not a name")
+    edit.schema["title"] = name
 
 
 def rename_class(edit, reply):
@@ -290,6 +270,9 @@ def fix_cardinalities(edit, reply):
 # Ontologies ("annotators") and examples ("prompt.examples"), stored as text separated by commas
 
 def set_annotation(block, key, values):
+    if key == "annotators":
+        # Models sometimes give only the short name of an ontology, which the webapp does not recognize
+        values = list(dict.fromkeys(value if ":" in value else f"sqlite:obo:{value.lower()}" for value in values if value))
     if values:
         if block.get("annotations") is None:
             block["annotations"] = {}

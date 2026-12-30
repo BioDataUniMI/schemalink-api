@@ -51,3 +51,14 @@ class Extractions(IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(len({call.args[0].date for call in self.db.add.call_args_list}), 3)
         self.db.commit.assert_called_once()
+
+    async def test_monitor_and_plans_need_a_policy(self):
+        for operation, policy, used, allowed in (
+            ("MonitorSchema", "silver", 0, False), ("MonitorSchema", "gold", 99, True),
+            ("PreparePlan", "silver", 0, False), ("PreparePlan", "gold", 0, True), ("PreparePlan", "gold", 99, False),
+            ("PreparePlan", "platinum", 99, True), ("FixInconsistencies", "silver", 0, True),
+        ):
+            self.db.execute.return_value.fetchone.return_value = (datetime.now(), policy)
+            self.db.execute.return_value.scalar.side_effect = [50, used]
+            reply = (await self.client.post("/api/canPerformOperation/", json={"username": "ann", "operation": operation})).json()
+            self.assertEqual(reply["allowed"], allowed, (operation, policy, used))

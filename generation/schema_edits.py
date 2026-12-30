@@ -294,17 +294,26 @@ def apply_changes(classes, proposal, partial=frozenset()):
     for old, new in (proposal.get("rename") or {}).items():
         if old not in CORE_CLASSES and isinstance(new, str):
             rename_schema_class(classes, old, new)
-    for name in proposal.get("remove") or []:
-        if name in classes and name not in CORE_CLASSES:
+    removed = {name: link_key(classes[name] or {}, classes) for name in proposal.get("remove") or []
+               if name in classes and name not in CORE_CLASSES}
+    for name in removed:
+        if name in classes:
             is_triple = (classes[name] or {}).get("is_a") == "Triple"
             (remove_relationship if is_triple else remove_class)(classes, name)
 
+    # Models also repeat what they remove. Only a relationship that now states something else replaces the old one.
+    def is_repeated(name, block):
+        kind = block.get("is_a")
+        return name in removed and kind != "RelationshipType" and (
+            kind != "Triple" or link_key(block, {**classes, **blocks}) in (None, removed[name]))
+    blocks = {name: block for name, block in blocks.items() if isinstance(block, dict) and not is_repeated(name, block)}
+
     # A triple needs its predicate and both its classes.
-    defined = set(classes) | {name for name, block in blocks.items() if isinstance(block, dict)}
+    defined = set(classes) | set(blocks)
     stated = {link_key(block, classes) for block in classes.values()
               if isinstance(block, dict) and block.get("is_a") == "Triple"}
     for name, block in blocks.items():
-        if name in CORE_CLASSES or not isinstance(block, dict):
+        if name in CORE_CLASSES:
             continue
         current = classes.get(name)
         if current and name in partial:
@@ -326,6 +335,58 @@ def apply_changes(classes, proposal, partial=frozenset()):
         if block.get("is_a") is not None and block["is_a"] not in defined | CORE_CLASSES:
             block = {**block, "is_a": "NamedEntity"}
         classes[name] = block
+    used = {(((block or {}).get("slot_usage") or {}).get("predicate") or {}).get("range") for block in classes.values()} if removed else ()
+    for name in removed:
+        if name not in used and (classes.get(name) or {}).get("is_a") == "RelationshipType":
+            del classes[name]
+
+
+def repair_changes(classes, original):
+    """Undo what an operation cannot leave behind: classes without a valid parent, in a circle of parents, or
+    relationships without one of their parts. Problems that were already in the original schema stay.
+
+    Raise ValueError if an entry cannot be read."""
+    changed = {name for name, block in classes.items() if name not in original or original[name] != block}
+    for name in changed:
+        block = classes[name] = classes[name] if classes[name] is not None else {}
+        if not isinstance(block, dict) or not all(isinstance(block.get(key) or {}, dict) for key in ("attributes", "slot_usage", "annotations")):
+            raise ValueError(f"Unreadable entry: {name}")
+
+    def restore_parents(name):
+        old = original.get(name) or {}
+        for key in ("is_a", "mixins"):
+            classes[name].pop(key, None)
+            if key in old:
+                classes[name][key] = old[key]
+        if classes[name].get("is_a", "NamedEntity") not in set(classes) | CORE_CLASSES:
+            classes[name]["is_a"] = "NamedEntity"
+
+    for name in changed:
+        parent = classes[name].get("is_a")
+        if parent is not None and (not isinstance(parent, str) or parent not in set(classes) | CORE_CLASSES):
+            restore_parents(name)
+    in_circle = {name for name in original if name in class_ancestors(original, name)}
+    # Restoring one class can be enough for the others.
+    for name in sorted(changed - in_circle):
+        if name in class_ancestors(classes, name):
+            restore_parents(name)
+
+    for name in changed:
+        block = classes.get(name) or {}
+        if block.get("is_a") != "Triple":
+            continue
+        old = (original.get(name) or {}).get("slot_usage") or {}
+        slots = block.get("slot_usage") or {}
+
+        def is_valid(slot):
+            return isinstance(slot, dict) and isinstance(slot.get("range"), str) and slot["range"] in classes
+        for role in ("subject", "object", "predicate"):
+            if not is_valid(slots.get(role)) and is_valid(old.get(role)):
+                slots = {**slots, role: old[role]}
+        if all(is_valid(slots.get(role)) for role in ("subject", "object", "predicate")):
+            block["slot_usage"] = slots
+        elif name not in original:
+            del classes[name]
 
 
 def same_names(names):

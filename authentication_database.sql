@@ -529,12 +529,15 @@ VALUES
     ('GenerateRelationshipGuidelines', 'relation', 'generate extraction guidelines for the association'),
     ('GenerateSubschemaGuidelines', 'subgraph', 'generate extraction guidelines for the associations and classes belonging to the subgraph'),
     ('GenerateSchemaGuidelines', NULL, 'generate the general entity and relation extraction guidelines of the schema'),
+    ('FixRelationshipAttributesDescription', 'relation', 'update the description of the attributes belonging to the association'),
+    ('SuggestSchemaName', NULL, 'suggest a name for the whole schema'),
     ('AnnotateSchemaDescription', NULL, 'write the description of the whole schema'),
     ('FixInconsistencies', NULL, 'correct the problems listed by Detect inconsistencies'),
     ('CheckQuestions', NULL, 'tell which questions the schema can answer'),
     ('CoverQuestions', NULL, 'extend the schema to answer the questions that it does not cover'),
     ('MergeEquivalentClasses', 'subgraph', 'merge classes that are different names for the same concept'),
-    ('SpecializeClassOntology', 'class', 'replace the ontologies that a class shares with its ancestors')
+    ('SpecializeClassOntology', 'class', 'replace the ontologies that a class shares with its ancestors'),
+    ('PreparePlan', NULL, 'try corrections on a copy of the schema and propose those that work')
 ON CONFLICT DO NOTHING;
 INSERT INTO public.operationiscategory (operationname, categoryname)
 VALUES
@@ -544,12 +547,14 @@ VALUES
     ('GenerateRelationshipGuidelines', 'add'),
     ('GenerateSubschemaGuidelines', 'add'),
     ('GenerateSchemaGuidelines', 'add'),
+    ('SuggestSchemaName', 'add'),
     ('AnnotateSchemaDescription', 'add'),
     ('FixInconsistencies', 'fix'),
     ('CheckQuestions', 'explain'),
     ('CoverQuestions', 'add'),
     ('MergeEquivalentClasses', 'fix'),
-    ('SpecializeClassOntology', 'fix')
+    ('SpecializeClassOntology', 'fix'),
+    ('PreparePlan', 'fix')
 ON CONFLICT DO NOTHING;
 -- Categories of all the other operations.
 INSERT INTO public.operationiscategory (operationname, categoryname)

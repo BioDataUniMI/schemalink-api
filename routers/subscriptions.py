@@ -150,8 +150,9 @@ async def update_subscription_status( status_subscription_update: UpdateUserStat
 
 
 # User is authorized to perform operation
-# The monitor runs by itself: it needs one of these policies, and does not count as a request.
+# The monitor and the plans need one of these policies. The monitor runs by itself, so it does not count as a request.
 MONITOR_OPERATION = "MonitorSchema"
+PLAN_OPERATION = "PreparePlan"
 MONITOR_POLICIES = ("gold", "platinum", "admin")
 
 
@@ -197,9 +198,10 @@ def operation_permission(db, username, operation):
     start_date = policy_subscription[0]
     policy_name = policy_subscription[1]
 
+    if operation in (MONITOR_OPERATION, PLAN_OPERATION) and policy_name not in MONITOR_POLICIES:
+        name = "The schema monitor is" if operation == MONITOR_OPERATION else "Plans of corrections are"
+        return {"allowed": False, "reason": f"{name} available from the Gold plan."}
     if operation == MONITOR_OPERATION:
-        if policy_name not in MONITOR_POLICIES:
-            return {"allowed": False, "reason": "The schema monitor is available from the Gold plan."}
         return {"allowed": True, "policy": policy_name}
 
     if policy_name == "platinum":

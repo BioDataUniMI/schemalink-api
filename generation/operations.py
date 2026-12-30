@@ -238,11 +238,20 @@ def prepare_schema_guidelines(edit):
         "implicit statements.")
 
 
+def prepare_schema_name(edit):
+    if not entity_names(edit.blocks):
+        raise GenerationError(422, "Add a class to the schema first.")
+    # As for the description, the model does not see the current name.
+    edit.prompt = f"Request: {edit.request}\n\n" + outline_context(replace(edit, schema={**edit.schema, "title": ""}))
+
+
 def prepare_schema_description(edit):
     if not entity_names(edit.blocks):
         raise GenerationError(422, "Add a class to the schema first.")
     # The current description may be wrong, so the model does not see it.
     edit.prompt = f"Request: {edit.request}\n\n" + outline_context(replace(edit, schema={**edit.schema, "description": ""}))
+    # Repeated after the schema, where models follow it more reliably.
+    edit.prompt += "\n\nDescribe only what is in the schema above. Never write what it leaves out, does not include or does not focus on."
 
 
 OPERATIONS = {
@@ -291,7 +300,7 @@ OPERATIONS = {
     "AddChildClass": Operation(CLASS_YAML, h.add_child, SCHEMAS, "class"),
     "ReifyClass": Operation(YAML, h.reify, SCHEMAS, "class"),
     "AddAttributesToClass": Operation(CLASS_YAML, h.add_attributes(h.CLASS), SCHEMAS, "class"),
-    "AddAttributesDescription": Operation(CLASS_YAML, h.describe_attributes(h.CLASS), SCHEMAS, "class"),
+    "AddAttributesDescription": Operation(CLASS_YAML, h.write_attribute_descriptions(h.CLASS, existing=False), SCHEMAS, "class"),
     "AnnotateClassDescription": Operation(
         DESCRIPTION, h.annotate_description(h.CLASS, max_similarity=0.2), CLASSES, "class", ontologies_first=True),
     "AnnotateClassOntology": Operation(LIST, h.add_annotation(h.CLASS, "annotators"), CLASSES, "class"),
@@ -305,7 +314,7 @@ OPERATIONS = {
         h.specialize_ontology, selection="class", context=None, prepare=prepare_specialization, response_format=specialize_format),
     "FixClassExample": Operation(LIST, h.replace_annotation(h.CLASS, "prompt.examples"), SCHEMAS, "class"),
     "FixClassAttributesName": Operation(CLASS_YAML, h.rename_attributes(h.CLASS), RELATIONSHIPS, "class"),
-    "FixClassAttributesDescription": Operation(CLASS_YAML, h.rewrite_attribute_descriptions, SCHEMAS, "class"),
+    "FixClassAttributesDescription": Operation(CLASS_YAML, h.write_attribute_descriptions(h.CLASS, existing=True), SCHEMAS, "class"),
     "FixClassAttributesType": Operation(CLASS_YAML, h.retype_attributes(h.CLASS), RELATIONSHIPS, "class"),
     "GenerateClassGuidelines": Operation(
         GUIDELINES + ", no explanations.", h.write_guideline, selection="class", prepare=prepare_guidelines),
@@ -314,7 +323,7 @@ OPERATIONS = {
     "AddAttributesToRelationship": Operation(
         YAML, h.add_attributes(h.RELATIONSHIP), RELATIONSHIPS, "relationship"),
     "AddRelationshipAttributesDescription": Operation(
-        YAML, h.describe_attributes(h.RELATIONSHIP), SCHEMAS, "relationship"),
+        YAML, h.write_attribute_descriptions(h.RELATIONSHIP, existing=False), SCHEMAS, "relationship"),
     "AnnotateRelationshipDescription": Operation(
         DESCRIPTION, h.annotate_description(h.RELATIONSHIP, max_similarity=0.5), RELATIONSHIPS, "relationship",
         ontologies_first=True),
@@ -333,6 +342,8 @@ OPERATIONS = {
         LIST, h.replace_annotation(h.RELATIONSHIP, "prompt.examples"), SCHEMAS, "relationship"),
     "FixRelationshipAttributesName": Operation(
         YAML, h.rename_attributes(h.RELATIONSHIP), SCHEMAS, "relationship"),
+    "FixRelationshipAttributesDescription": Operation(
+        YAML, h.write_attribute_descriptions(h.RELATIONSHIP, existing=True), SCHEMAS, "relationship"),
     "FixRelationshipAttributesType": Operation(
         YAML, h.retype_attributes(h.RELATIONSHIP), SCHEMAS, "relationship"),
     "FixRelationshipCardinality": Operation(CARDINALITY, h.fix_cardinality, SCHEMAS, "relationship"),
@@ -372,6 +383,11 @@ OPERATIONS = {
     "FixSubschemaCardinalities": Operation(CARDINALITY, h.fix_cardinalities, SCHEMAS),
     "GenerateSubschemaGuidelines": Operation(
         GUIDELINES + " for each key.", h.write_guidelines, prepare=prepare_guidelines, response_format=guidelines_format),
+    "SuggestSchemaName": Operation(
+        EXPERT + ". Output only a name for the whole schema, of two to five words, without quotes or explanations. "
+        "Name the subject that the classes have in common, in plain words with spaces, such as Clinical trials of vaccines. "
+        "Do not use the words schema, graph, ontology or model.",
+        h.set_schema_name, context=None, prepare=prepare_schema_name),
     "AnnotateSchemaDescription": Operation(
         EXPERT + ". Output only the description of the whole schema as plain text, in one or two sentences, without explanations. "
         "Say which domain it covers and which knowledge it represents, so that a reader can tell if it fits their data. "
