@@ -189,3 +189,13 @@ class RealisticSchemas(IsolatedAsyncioTestCase):
         self.assertEqual({result[name]["description"] for name in names}, {f"The {name}." for name in names})
         self.assertEqual({name: result[name] for name in self.classes}, self.classes)
         self.assertLess(len(self.model.call_args.args[0]["messages"][1]["content"]), 65_000)
+
+    async def test_pg_schema_of_disjoint_classes_drawn_in_the_editor(self):
+        nodes = [{"id": key, "caption": caption, "properties": {"code": {"range": "string"}}, "constraints": []}
+                 for key, caption in (("a", "Physician"), ("b", "Nurse"))]
+        nodes[0]["constraints"] = [{"type": "disjoint", "node": "Nurse"}, {"on": "code", "type": "equal", "target": "Nurse.code"}]
+        response = await self.client.post("/api/export/json-to-pgschema/", json={"graph_json": {"name": "Ward", "nodes": nodes, "relationships": []}})
+        self.assertEqual(response.status_code, 200, response.text)
+        text = response.json()["pgschema_content"]
+        self.assertIn("FOR (x: physicianType) MANDATORY (x: !nurseType)", text)
+        self.assertIn("WITHIN (y: nurseType)", text)

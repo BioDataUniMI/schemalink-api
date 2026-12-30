@@ -8,9 +8,11 @@ PG_TYPES_MAP = {
 }
 
 def _find_original_type_by_caption(nodes: List[Dict[str, Any]], caption: Any, fallback: Any = None):
-    """Find a node by caption (case-insensitive) and return its original_type_name."""
+    """Find a node by caption (case-insensitive) and return its original_type_name.
+
+    Classes drawn in the editor have none: they get the fallback."""
     clean_caption = str(caption).lower()
-    return next((n.get("original_type_name") for n in nodes if n.get("caption", "").lower() == clean_caption), fallback)
+    return next((n.get("original_type_name") for n in nodes if n.get("caption", "").lower() == clean_caption), None) or fallback
 
 def convert_internal_representation_to_pgschema_dict(graph: Dict[str, Any]) -> Dict[str, Any]:
     """Convert the internal JSON to a dictionary structured for PG-Schema."""
