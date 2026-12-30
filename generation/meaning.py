@@ -79,7 +79,7 @@ def ancestors(classes):
 def problem(entry, status, issue, reason, operations, related=(), values=()):
     """The values are the ontologies, examples or attributes that it is about."""
     return {"kind": "class" if hasattr(entry, "name") else "relationship", "id": entry.id, "status": status, "issue": issue,
-            "reason": reason, "operation": operations[0], "operations": operations, "related": [item.id for item in related], "values": list(values)}
+            "reason": reason, "operation": operations[0] if operations else "", "operations": operations, "related": [item.id for item in related], "values": list(values)}
 
 
 async def check_names(targets, provider):

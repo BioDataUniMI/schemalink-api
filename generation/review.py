@@ -127,7 +127,9 @@ async def review_schema(request, provider):
         # Both are of the same kind, except for what the model writes by mistake
         other = entries.get(related) if related[0] == code[0] and related != code else None
         if (item["certainty"] == "opinion" or not known or (concern in NEED_RELATED and not other)
-                or (concern in NEED_PART and not getattr(entry, NEED_PART[concern])) or (code, concern, related) in seen):
+                or (concern in NEED_PART and not getattr(entry, NEED_PART[concern]))
+                # What has attributes is more than a value
+                or (concern == "only_a_value" and entry.attributes) or (code, concern, related) in seen):
             continue
         seen.add((code, concern, related))
         _, status, operations = known

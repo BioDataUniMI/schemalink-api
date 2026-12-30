@@ -190,6 +190,16 @@ class RealisticSchemas(IsolatedAsyncioTestCase):
         self.assertEqual({name: result[name] for name in self.classes}, self.classes)
         self.assertLess(len(self.model.call_args.args[0]["messages"][1]["content"]), 65_000)
 
+    async def test_pg_schema_has_no_type_for_uris(self):
+        link = {"homepage": {"range": "uriorcurie", "requiredType": "optional"}}
+        graph = {"name": "Ward", "nodes": [{"id": key, "caption": caption, "properties": link} for key, caption in (("a", "Physician"), ("b", "Ward"))],
+                 "relationships": [{"id": "r", "type": "leads", "fromId": "a", "toId": "b", "relationshipType": "ASSOCIATION", "properties": link}]}
+        response = await self.client.post("/api/export/json-to-pgschema/", json={"graph_json": graph})
+        self.assertEqual(response.status_code, 200, response.text)
+        text = response.json()["pgschema_content"]
+        self.assertEqual(text.count("OPTIONAL homepage STRING"), 3, text)
+        self.assertNotIn("URIORCURIE", text.upper())
+
     async def test_pg_schema_of_disjoint_classes_drawn_in_the_editor(self):
         nodes = [{"id": key, "caption": caption, "properties": {"code": {"range": "string"}}, "constraints": []}
                  for key, caption in (("a", "Physician"), ("b", "Nurse"))]

@@ -4,7 +4,9 @@ from typing import Dict, Any, List
 PG_TYPES_MAP = {
     "string": "STRING", "integer": "INT", "int": "INT",
     "boolean": "BOOLEAN", "bool": "BOOLEAN",
-    "float": "FLOAT", "double": "DOUBLE", "date": "DATE"
+    "float": "FLOAT", "double": "DOUBLE", "date": "DATE",
+    # PG-Schema has no type for URIs and CURIEs
+    "uriorcurie": "STRING"
 }
 
 def _find_original_type_by_caption(nodes: List[Dict[str, Any]], caption: Any, fallback: Any = None):

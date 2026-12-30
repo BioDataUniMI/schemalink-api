@@ -18,6 +18,7 @@ from generation.meaning import check_meaning
 from generation.monitor import MonitorRequest, check_schema
 from generation.questions import check_questions
 from generation.review import review_schema
+from generation.structure import review_structure
 from gmail_service import send_email
 from llm_provider import OpenModelError, complete
 from server_load import current_load
@@ -195,7 +196,7 @@ async def review(provider: Provider, body: MonitorRequest, db: db_dependency):
     if not permission["allowed"]:
         return JSONResponse(status_code=403, content={"error": permission["reason"]})
     try:
-        return {"problems": await review_schema(body, provider)}
+        return {"problems": await (review_structure if body.structure else review_schema)(body, provider)}
     except (OpenModelError, OpenAIError) as error:
         return provider_error(error)
     except (ValueError, KeyError, TypeError, AttributeError) as error:

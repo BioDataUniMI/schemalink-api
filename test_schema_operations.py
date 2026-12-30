@@ -855,6 +855,72 @@ class SchemaOperations(IsolatedAsyncioTestCase):
         self.signed_in(None)
         self.assertEqual((await self.client.post("/api/open/review/", json=body)).status_code, 403)
 
+    async def test_review_of_the_structure(self):
+        self.signed_in("silver")
+        speed = [{"name": "speed"}, {"name": "plate"}, {"name": "name"}]
+        body = {"username": "reader", "structure": True, "classes": [
+            {"id": "c", "name": "Car", "attributes": speed}, {"id": "t", "name": "Truck", "attributes": speed},
+            {"id": "p", "name": "Person", "attributes": [{"name": "name"}]}, {"id": "s", "name": "Student", "parents": ["Person"]},
+            {"id": "w", "name": "Teacher", "parents": ["Person"]}, {"id": "y", "name": "City"}],
+            "relationships": [{"id": f"r{number}", "subject": subject, "predicate": predicate, "object": other} for number, (subject, predicate, other) in
+                              enumerate([("City", "drives", "Car"), ("Student", "lives in", "City"), ("Teacher", "lives in", "City")])]}
+
+        def answer(name, text):
+            if text.startswith("the nearest"):
+                return "motor vehicle" if "every Car and every Truck" in text else "Thing"
+            if text.startswith("how a"):
+                return []
+            if text.startswith("___"):
+                return "Person"
+            if text.startswith(("a scientific", "a Car can", "a Truck can")) or text.startswith("a City drives") or "City drives" in text:
+                return "none of them" if text.endswith("___") else "no"
+            return "no" if name == "0. City drives Car" else "yes"
+
+        async def model(request, **_):
+            fields = request["response_format"]["json_schema"]["schema"]["properties"]
+            return json.dumps({name: {text: answer(name, text) for text in item["properties"]} for name, item in fields.items()})
+        self.model.side_effect = model
+
+        async def review_of(**more):
+            response = await self.client.post("/api/open/review/", json={**body, **more})
+            return [(item["id"], item["issue"], item["operation"], item["related"], item["values"]) for item in response.json()["problems"]]
+        parent = ("c", "common_parent", "ExtractSuperclass", ["t"], ["MotorVehicle"])
+        moved = [("r0", "misplaced_relationship", "FixInconsistencies", [], ["subject", "Person"]),
+                 ("r1", "misplaced_relationship", "FixInconsistencies", [], ["subject", "Person"])]
+        self.assertEqual(await review_of(), [parent, *moved])
+        # A class that is already there, also with a shorter name
+        self.assertEqual((await review_of(classes=[*body["classes"], {"id": "v", "name": "Vehicle"}]))[:2],
+                         [(key, "missing_parent", "FixInconsistencies", ["v"], []) for key in "ct"])
+        # Only about what the user selected
+        self.assertEqual(await review_of(class_targets=["t"]), [parent])
+        self.assertEqual(await review_of(relationship_targets=["r0"]), moved[:1])
+        self.assertEqual(await review_of(classes=body["classes"][:1], relationships=[]), [])
+
+    async def test_review_of_separate_parts(self):
+        self.signed_in("silver")
+        body = {"username": "reader", "structure": True, "classes": [{"id": name[0].lower(), "name": name} for name in ("Gene", "Protein", "Disease", "Exam", "Vehicle", "Wheel")],
+                "relationships": [{"id": f"r{index}", "subject": subject, "predicate": "p", "object": other} for index, (subject, other) in
+                                  enumerate([("Gene", "Protein"), ("Disease", "Exam"), ("Vehicle", "Wheel")])]}
+
+        async def model(request, **_):
+            result = {}
+            for name, item in request["response_format"]["json_schema"]["schema"]["properties"].items():
+                links = {"Disease": [("Gene", "It is common."), ("Gene", "A Gene is not a Disease"), ("Gene", "Gene makes Protein of Disease"), ("Gene", "Gene causes Disease.")], "Vehicle": [("Gene", "Gene drives Vehicle")]}.get(name, [])
+                result[name] = {text: [{"class": other, "sentence": sentence} for other, sentence in links] if text.startswith("how a")
+                                else "no" if "drives" in text else "yes" for text in item["properties"]}
+            return json.dumps(result)
+        self.model.side_effect = model
+
+        async def review_of(relationships):
+            response = await self.client.post("/api/open/review/", json={**body, "relationships": relationships})
+            return [(item["id"], item["status"], item["operations"], item["related"], item["reason"]) for item in response.json()["problems"]]
+        self.assertEqual(await review_of(body["relationships"]), [
+            ("d", "yellow", ["SuggestRelationships"], ["g"],
+             "Nothing connects Disease, Exam to the rest of the schema. A relationship could do it, such as: Gene causes Disease."),
+            ("v", "note", [], ["g"], "Nothing connects Vehicle, Wheel to the rest of the schema.")])
+        connected = [{"id": f"c{index}", "subject": "Gene", "predicate": "p", "object": name} for index, name in enumerate(("Exam", "Wheel"))]
+        self.assertEqual(await review_of([*body["relationships"], *connected]), [])
+
     async def test_server_load(self):
         self.assertEqual([server_load.describe(waited, 0.12, 0.12)["state"] for waited in (0, 5, 24)],
                          ["free", "busy", "overloaded"])

@@ -57,6 +57,8 @@ class MonitorRequest(BaseModel):
     schema_targets: List[SchemaPart] = Field(default=[], max_length=4)
     # Compare the meaning of the targets with the rest of the schema, instead of looking for evident errors in each one
     meaning: bool = False
+    # In a review, look at how the schema is organized. Without targets, all of it
+    structure: bool = False
 
 
 # Problem: (what the model reads, status, operation to propose)
@@ -143,7 +145,7 @@ def describe(entry):
     return text + (f". Description: {entry.description}" if entry.description else "")
 
 
-async def ask(instructions, prompt, answers, provider):
+async def ask(instructions, prompt, answers, provider, fast=True):
     """One object for each key of answers, whose values are the properties of that object."""
     properties = {key: {"type": "object", "properties": fields, "required": list(fields)} for key, fields in answers.items()}
     return json.loads(await complete({
@@ -152,7 +154,7 @@ async def ask(instructions, prompt, answers, provider):
         "messages": [{"role": "system", "content": instructions}, {"role": "user", "content": prompt}],
         "response_format": {"type": "json_schema", "json_schema": {"name": "checks", "schema": {
             "type": "object", "properties": properties, "required": list(properties)}}},
-    }, provider=provider, fast=True))
+    }, provider=provider, fast=fast))
 
 
 # These are about something that the entry must have
