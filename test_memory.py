@@ -30,7 +30,9 @@ def new_engine():
     return engine
 
 
-class Memory(IsolatedAsyncioTestCase):
+class AccountTest(IsolatedAsyncioTestCase):
+    """Three users, one of them blocked, and requests with their session."""
+
     async def asyncSetUp(self):
         engine = new_engine()
         self.addCleanup(engine.dispose)
@@ -60,6 +62,8 @@ class Memory(IsolatedAsyncioTestCase):
                                      cookies={"access_token": token} if token else {}) as client:
             return await client.post(path, json=body)
 
+
+class Memory(AccountTest):
     async def load(self, user, schema_id="s"):
         return (await self.post("/api/memory/load/", user, schema_id=schema_id)).json()
 

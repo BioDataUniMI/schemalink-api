@@ -78,7 +78,7 @@ class UserSubscribesPolicy(Base):
 
     __table_args__ = (
         CheckConstraint("status IN ('pending', 'active', 'rejected', 'expired')", name="subscription_status_check"),
-        CheckConstraint("policyName IN ('trial', 'silver', 'gold', 'platinum,)", name="subscription_policy_check"),
+        CheckConstraint("policyName IN ('trial', 'silver', 'gold', 'platinum', 'admin')", name="subscription_policy_check"),
     )
 
 class UserMadeOperation(Base):
@@ -108,12 +108,25 @@ class UserMadeExtraction(Base):
     user = relationship("User", backref="extractions")
 
 
+class SavedSchema(Base):
+    """A schema that the user keeps in the account instead of the browser."""
+    __tablename__ = "savedschema"
+
+    username = Column(String(50), ForeignKey("users.username", ondelete="CASCADE"), primary_key=True)
+    id = Column(String(36), primary_key=True)
+    name = Column(String(300), nullable=False)
+    graph = Column(String, nullable=False)  # JSON object
+    revision = Column(Integer, nullable=False)  # grows at each change
+    created = Column(DateTime(timezone=True), nullable=False)
+    updated = Column(DateTime(timezone=True), nullable=False)
+
+
 class SchemaMemory(Base):
-    """What the monitor last found in a schema. The schema itself stays in the browser."""
+    """What the monitor last found in a schema. The schema itself is in the browser or in SavedSchema."""
     __tablename__ = "schemamemory"
 
     username = Column(String(50), ForeignKey("users.username", ondelete="CASCADE"), primary_key=True)
-    schema_id = Column(String(100), primary_key=True)  # the file in the browser
+    schema_id = Column(String(100), primary_key=True)  # the file in the browser, or the saved schema
     name = Column(String(300), nullable=True)
     results = Column(String, nullable=True)  # JSON object
     updated = Column(DateTime(timezone=True), nullable=False)

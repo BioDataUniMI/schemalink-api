@@ -150,10 +150,16 @@ async def update_subscription_status( status_subscription_update: UpdateUserStat
 
 
 # User is authorized to perform operation
-# The monitor and the plans need one of these policies. The monitor runs by itself, so it does not count as a request.
+# These need one of the policies below. The monitor runs by itself and saving asks no model: they are not requests.
 MONITOR_OPERATION = "MonitorSchema"
 PLAN_OPERATION = "PreparePlan"
-MONITOR_POLICIES = ("gold", "platinum", "admin")
+SAVE_OPERATION = "SaveSchema"
+GOLD_POLICIES = ("gold", "platinum", "admin")
+GOLD_OPERATIONS = {
+    MONITOR_OPERATION: "The schema monitor is",
+    PLAN_OPERATION: "Plans of corrections are",
+    SAVE_OPERATION: "Saving schemas in your account is",
+}
 
 
 @router.post("/api/canPerformOperation/")
@@ -198,10 +204,9 @@ def operation_permission(db, username, operation):
     start_date = policy_subscription[0]
     policy_name = policy_subscription[1]
 
-    if operation in (MONITOR_OPERATION, PLAN_OPERATION) and policy_name not in MONITOR_POLICIES:
-        name = "The schema monitor is" if operation == MONITOR_OPERATION else "Plans of corrections are"
-        return {"allowed": False, "reason": f"{name} available from the Gold plan."}
-    if operation == MONITOR_OPERATION:
+    if operation in GOLD_OPERATIONS and policy_name not in GOLD_POLICIES:
+        return {"allowed": False, "reason": f"{GOLD_OPERATIONS[operation]} available from the Gold plan."}
+    if operation in (MONITOR_OPERATION, SAVE_OPERATION):
         return {"allowed": True, "policy": policy_name}
 
     if policy_name == "platinum":

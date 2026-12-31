@@ -111,7 +111,7 @@ def denied(db, username):
         return JSONResponse(status_code=403, content={"error": "No active subscription policy."})
     _, limit, used = quota
     if limit is not None and used >= limit:
-        return JSONResponse(status_code=403, content={"error": f"You have reached the maximum number of API calls ({limit}) for your plan."})
+        return JSONResponse(status_code=403, content={"error": f"You have used all the extraction credits ({limit}) of your plan."})
     return None
 
 
@@ -143,10 +143,10 @@ async def can_extract(request_data: CanExtractRequest, db: db_dependency):
 
     remaining = max_extractions - extraction_count
     if remaining <= 0:
-        return JSONResponse(content={"allowed": False, "reason": f"You have reached the maximum number of API calls ({max_extractions}) for your plan."})
+        return JSONResponse(content={"allowed": False, "reason": f"You have used all the extraction credits ({max_extractions}) of your plan."})
 
     if request_data.count > remaining:
-        return JSONResponse(content={"allowed": False, "reason": f"This extraction requires {request_data.count} API calls but you only have {remaining} remaining on your plan."})
+        return JSONResponse(content={"allowed": False, "reason": f"This extraction requires {request_data.count} extraction credits but you only have {remaining} remaining on your plan."})
 
     return JSONResponse(content={"allowed": True, "policy": policy_name, "remaining": remaining})
 

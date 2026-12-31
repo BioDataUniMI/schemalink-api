@@ -186,7 +186,8 @@ async def delete_account(db: db_dependency, current_user: str = Depends(get_curr
         elif sub.status == "pending":
             sub.status = "expired"
 
-    # The account stays, disabled, so the memory of its schemas must be deleted here
+    # The account stays, disabled, so its schemas and their memory must be deleted here
+    db.query(models.SavedSchema).filter(models.SavedSchema.username == db_user.username).delete()
     db.query(models.SchemaMemory).filter(models.SchemaMemory.username == db_user.username).delete()
 
     db.commit()

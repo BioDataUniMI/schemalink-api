@@ -590,4 +590,15 @@ CREATE TABLE IF NOT EXISTS public.schemadecision (
         REFERENCES public.schemamemory(username, schema_id) ON DELETE CASCADE,
     CONSTRAINT schemadecision_outcome_check CHECK (outcome IN ('accepted', 'rejected', 'ignored'))
 );
+-- Schemas that the users keep in their account instead of the browser.
+CREATE TABLE IF NOT EXISTS public.savedschema (
+    username character varying(50) NOT NULL REFERENCES public.users(username) ON DELETE CASCADE,
+    id character varying(36) NOT NULL,
+    name character varying(300) NOT NULL,
+    graph text NOT NULL,
+    revision integer NOT NULL,
+    created timestamp with time zone NOT NULL,
+    updated timestamp with time zone NOT NULL,
+    CONSTRAINT savedschema_pkey PRIMARY KEY (username, id)
+);
 COMMIT;
