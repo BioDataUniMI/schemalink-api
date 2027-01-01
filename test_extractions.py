@@ -46,6 +46,7 @@ class Extractions(IsolatedAsyncioTestCase):
         engine = MagicMock()
         engine.return_value.__aenter__.return_value.post = AsyncMock(return_value=reply)
         with patch.dict("os.environ", SCHEMALINK_ENGINE_URL="http://engine"), \
+                patch("routers.extractions.unavailable", AsyncMock(return_value=None)), \
                 patch("routers.extractions.httpx.AsyncClient", engine):
             response = await self.client.post("/api/extract/", json={"username": "ann", "schema": "s", "text": "t"})
         self.assertEqual(response.status_code, 200, response.text)

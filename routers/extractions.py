@@ -1,5 +1,6 @@
 """Extraction quota, history, and forwarding to the SchemaLink engine."""
 import json
+import logging
 import os
 from datetime import datetime, timedelta
 from typing import Optional
@@ -24,6 +25,9 @@ EXTRACTION_LIMITS = {
     "platinum": None,  # unlimited
     "admin":    None,
 }
+
+# The first one is the default
+EXTRACTION_MODELS = ("qwen3.5:35b", "qwen3.5:9b")
 
 
 class CanExtractRequest(BaseModel):
@@ -61,7 +65,7 @@ class ExtractRequest(BaseModel):
     text: str
     add_dependencies: bool = True
     ground_mode: str = "exact"
-    model: str = "gpt-4o-mini"
+    model: str = EXTRACTION_MODELS[0]
 
 
 class ExtractStreamRequest(BaseModel):
@@ -71,7 +75,7 @@ class ExtractStreamRequest(BaseModel):
     add_dependencies: bool = True
     add_guidelines: bool = True
     ground_mode: str = "exact"
-    model: str = "gpt-4o-mini"
+    model: str = EXTRACTION_MODELS[0]
 
 
 def active_quota(db, username):
@@ -112,6 +116,28 @@ def denied(db, username):
     _, limit, used = quota
     if limit is not None and used >= limit:
         return JSONResponse(status_code=403, content={"error": f"You have used all the extraction credits ({limit}) of your plan."})
+    return None
+
+
+async def unavailable(model):
+    """Error response if the extraction cannot use this model, or None.
+
+    Older engines silently answer with a paid GPT model when they do not know
+    the requested one, so ask the engine before sending the text.
+    """
+    if model not in EXTRACTION_MODELS:
+        return JSONResponse(status_code=400, content={"error": "This model is no longer available. Reload the page and try again."})
+    engine = os.getenv("SCHEMALINK_ENGINE_URL", "").split("/api/")[0]
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            response = await client.get(f"{engine}/api/list-models")
+        response.raise_for_status()
+        available = response.json().get("available_models", {})
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
+        logging.warning("Extraction engine unreachable: %s", exc)
+        return JSONResponse(status_code=502, content={"error": "The extraction engine is unreachable. Try again later."})
+    if model not in available:
+        return JSONResponse(status_code=503, content={"error": f"The extraction engine does not support {model} yet."})
     return None
 
 
@@ -238,7 +264,7 @@ async def delete_extraction(request: DeleteExtractionRequest, db: db_dependency)
 async def extract(request: ExtractRequest, db: db_dependency):
     username = request.username
 
-    if error := denied(db, username):
+    if error := denied(db, username) or await unavailable(request.model):
         return error
 
     # Forward to the SchemaLink engine
@@ -279,7 +305,7 @@ async def extract_stream(request: ExtractStreamRequest, db: db_dependency):
     """Proxy SSE streaming extraction to the SchemaLink engine v2 endpoint."""
     username = request.username
 
-    if error := denied(db, username):
+    if error := denied(db, username) or await unavailable(request.model):
         return error
 
     engine_url = os.getenv("SCHEMALINK_ENGINE_URL", "").replace("/v1/extract", "/v2/extract")
